@@ -168,7 +168,7 @@
   "setup.check.gentle_shell.summary": "gentle-pi 启动器以及它自带的 Pi agent。",
   "setup.check.setup.title": "配套安装",
   "setup.check.setup.summary": "Gentle Shell 主目录中的 Gentle AI 软件包、技能与记忆。",
-  "setup.check.provider.title": "AI provider",
+  "setup.check.provider.title": "AI 提供商",
   "setup.check.provider.summary": "至少登录一个模型 provider 才能对话。",
   "setup.check.git.title": "Git",
   "setup.check.git.summary": "评审、工作树、更改与分支。",

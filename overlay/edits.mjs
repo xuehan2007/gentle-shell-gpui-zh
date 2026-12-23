@@ -101,6 +101,27 @@ export const EDITS = [
     ],
   },
   {
+    file: "crates/app/src/features/settings/bug_report.rs",
+    what: "Use the localized application name instead of a hardcoded Desktop label",
+    edits: [{
+      find: `.child(format!("Desktop {version}")),`,
+      replace: `.child(format!("{} {version}", language::text(cx, "settings.nav.about.app"))),`,
+    }],
+  },
+  {
+    file: "scripts/locale-literals.allow.json",
+    what: "Remove the now-fixed known untranslated Desktop label",
+    edits: [{
+      find: `  "known_untranslated": [
+    {
+      "file": "crates/app/src/features/settings/bug_report.rs",
+      "literal": "Desktop {version}"
+    }
+  ]`,
+      replace: `  "known_untranslated": []`,
+    }],
+  },
+  {
     file: "crates/app/src/shared/language.rs",
     what: "Default this separate Chinese build to Chinese without changing English fallback",
     edits: [

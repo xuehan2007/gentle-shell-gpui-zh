@@ -32,7 +32,7 @@
   "terminal.relay.paste_image_skipped": "无法向远程终端粘贴本地图片",
   "terminal.relay.drop_paths_skipped": "无法向远程终端拖入本地文件",
   "terminal.exited": "进程已退出",
-  "terminal.image_card.header": "[Image#{index}] png · {width}×{height}",
+  "terminal.image_card.header": "[图片#{index}] png · {width}×{height}",
   "terminal.image_paste.save_failed": "无法保存粘贴的图片",
   "browser.take_over": "接管",
   "browser.take_over_tip": "agent 正在操作此页面 · 接管回来",

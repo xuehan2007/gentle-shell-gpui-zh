@@ -17,7 +17,7 @@
 // is no longer whole stops the build and says what changed.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -120,6 +120,7 @@ for (const { file, what, edits } of EDITS) {
 const catalog = join(work, "crates/core/locales/zh-CN.json");
 mkdirSync(dirname(catalog), { recursive: true });
 sh("node", [join(ROOT, "scripts/assemble-locale.mjs"), "--out", catalog, "--order", join(work, "crates/core/locales/en.json")]);
+renameSync(join(dirname(catalog), "zh-CN.gaps.json"), join(work, "translation-gaps.json"));
 for (const extra of ADDED) {
   if (!existsSync(join(work, extra))) throw new Error(`${extra} was not produced`);
   report.push(`${extra}: added`);

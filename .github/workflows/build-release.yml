@@ -108,7 +108,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path $exe, $server -DestinationPath "dist/gentle-shell-gpui-$env:VERSION-windows-x86_64.zip"
           Copy-Item "$env:SRC/overlay-applied.json" dist/build-info.json
-          Copy-Item "$env:SRC/crates/core/locales/zh-CN.gaps.json" dist/translation-gaps.json
+          Copy-Item "$env:SRC/translation-gaps.json" dist/translation-gaps.json
           Get-ChildItem dist -File | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
             "$hash  $($_.Name)"
