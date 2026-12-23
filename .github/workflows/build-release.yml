@@ -1,0 +1,153 @@
+name: Build and release (Windows)
+run-name: Chinese ${{ inputs.upstream_tag || github.ref_name }}
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "Exact upstream stable tag (blank uses pinned baseline)"
+        type: string
+        required: false
+      upstream_commit:
+        description: "Exact upstream commit (required for a new tag)"
+        type: string
+        required: false
+      publish:
+        description: "Publish only after all build and checksum checks pass"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: chinese-windows-release
+  cancel-in-progress: false
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      commit: ${{ steps.resolve.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: resolve
+        name: Validate inputs and derive the Chinese version
+        env:
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+          INPUT_COMMIT: ${{ inputs.upstream_commit }}
+        run: |
+          node --input-type=module -e '
+          import fs from "node:fs";
+          import { chineseVersion } from "./overlay/edits.mjs";
+          const c=JSON.parse(fs.readFileSync("overlay.config.json","utf8"));
+          const tag=process.env.INPUT_TAG || c.upstream.pinnedTag;
+          const commit=process.env.INPUT_COMMIT || (tag===c.upstream.pinnedTag ? c.upstream.pinnedCommit : "");
+          if(!/^v\d+\.\d+\.\d+$/.test(tag) || !/^[a-f0-9]{40}$/.test(commit)) throw Error("Invalid stable tag or commit");
+          const version=chineseVersion(tag,c.chinese.revision);
+          if(process.env.GITHUB_EVENT_NAME==="push" && process.env.GITHUB_REF_NAME!==`v${version}`) throw Error("Tag does not match derived Chinese version");
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,`tag=${tag}\ncommit=${commit}\nversion=${version}\n`);
+          '
+      - name: Validate baseline translations and updater overlay
+        run: |
+          node scripts/assemble-locale.mjs --check
+          node scripts/report-gaps.mjs locales/en.reference.json
+          node --test tests/*.test.mjs
+  build:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      UPSTREAM_TAG: ${{ needs.version.outputs.tag }}
+      UPSTREAM_COMMIT: ${{ needs.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Reproduce the exact upstream tree with the Chinese overlay
+        shell: bash
+        run: node scripts/apply.mjs "$RUNNER_TEMP/src" --tag "$UPSTREAM_TAG" --commit "$UPSTREAM_COMMIT" --version "$VERSION"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ runner.temp }}/src -> target
+          shared-key: zh-windows-static-crt-v1
+      - name: Core and locale tests
+        shell: bash
+        working-directory: ${{ runner.temp }}/src
+        run: cargo test -p gentle-core --locked
+      - name: Build both binaries with the official static runtime configuration
+        shell: bash
+        working-directory: ${{ runner.temp }}/src
+        run: |
+          cargo --config packaging/windows/cargo-config.toml build \
+            --profile dist --locked -p gentle-shell-gpui -p gentle-shell-server \
+            --target x86_64-pc-windows-msvc
+      - name: Check runtimes, package, and hash
+        shell: pwsh
+        env:
+          SRC: ${{ runner.temp }}/src
+        run: |
+          $exe = "$env:SRC/target/x86_64-pc-windows-msvc/dist/gentle-shell-gpui.exe"
+          $server = "$env:SRC/target/x86_64-pc-windows-msvc/dist/gentle-shell-server.exe"
+          foreach ($path in @($exe, $server)) {
+            if (-not (Test-Path $path)) { throw "Missing $path" }
+            & "$env:SRC/packaging/windows/check-runtime.ps1" -Exe $path
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path $exe, $server -DestinationPath "dist/gentle-shell-gpui-$env:VERSION-windows-x86_64.zip"
+          Copy-Item "$env:SRC/overlay-applied.json" dist/build-info.json
+          Copy-Item "$env:SRC/crates/core/locales/zh-CN.gaps.json" dist/translation-gaps.json
+          Get-ChildItem dist -File | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content dist/SHA256SUMS -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zh-windows
+          path: dist/*
+          if-no-files-found: error
+      - name: Report failure without publishing
+        if: failure()
+        shell: bash
+        run: echo "Build failed; no release published, existing installed Chinese builds remain unchanged." >> "$GITHUB_STEP_SUMMARY"
+  release:
+    needs: [version, build]
+    if: github.event_name == 'push' || inputs.publish == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      UPSTREAM_TAG: ${{ needs.version.outputs.tag }}
+      UPSTREAM_COMMIT: ${{ needs.version.outputs.commit }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: zh-windows
+          path: dist
+      - name: Verify before publishing
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+      - name: Publish once, never replace an existing release
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Already published v$VERSION; preserving existing release."
+            exit 0
+          fi
+          node -e 'const fs=require("fs");const g=JSON.parse(fs.readFileSync("dist/translation-gaps.json"));fs.writeFileSync("release-notes.md",`上游版本：${process.env.UPSTREAM_TAG}\n上游提交：${process.env.UPSTREAM_COMMIT}\n中文词条：${g.translated}/${g.total}\n英文回退：${g.fallback.length}（详见 translation-gaps.json）\n\nZIP 包包含 Windows GUI 和配套服务端。保留原版安装，使用独立启动入口。自动检测不等于零延迟；补丁冲突或构建失败不会发布。\n`);'
+          gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" \
+            --title "Gentle Shell 中文版 $VERSION" --notes-file release-notes.md
