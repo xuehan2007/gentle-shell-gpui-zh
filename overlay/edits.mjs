@@ -594,6 +594,1219 @@ pub fn check_upstream(cx: &mut App) {
       },
     ],
   },
+  {
+    file: "crates/pi-rpc/src/remote/relay.rs",
+    what: "Phone access: a web message may carry proxy settings, and hosting reports them",
+    edits: [
+      { find: "    Tailnet {\n        enabled: Option<bool>,\n    },\n    /// Phone access: both `None` asks how it stands.\n    Web {\n        enabled: Option<bool>,\n        port: Option<u16>,\n    },\n    /// Each machine an object with `name`, `host`, `port` and `fingerprint`.\n    MakeHost {", replace: "    Tailnet {\n        enabled: Option<bool>,\n    },\n    /// Phone access: both `None` asks how it stands. `proxy` (only with a\n    /// proxy-capable client) replaces the saved proxy settings when given.\n    Web {\n        enabled: Option<bool>,\n        port: Option<u16>,\n        proxy: Option<Value>,\n    },\n    /// Each machine an object with `name`, `host`, `port` and `fingerprint`.\n    MakeHost {" },
+      { find: "    pub port: u16,\n    pub error: Option<String>,\n    pub prefix: String,\n}\n\nimpl WebStatus {\n    pub fn to_json(&self) -> Value {\n        json!({\"on\": self.on, \"port\": self.port, \"error\": self.error, \"prefix\": self.prefix})\n    }\n\n    /// A `hosting` message's `web`; `None` from a server without it.", replace: "    pub port: u16,\n    pub error: Option<String>,\n    pub prefix: String,\n    /// The owner's own reverse proxy settings, default when tailscale serve\n    /// only. A client that does not know them simply ignores the field.\n    pub proxy: Value,\n}\n\nimpl WebStatus {\n    pub fn to_json(&self) -> Value {\n        json!({\"on\": self.on, \"port\": self.port, \"error\": self.error, \"prefix\": self.prefix, \"proxy\": self.proxy})\n    }\n\n    /// A `hosting` message's `web`; `None` from a server without it." },
+      { find: "                .and_then(|port| u16::try_from(port).ok())?,\n            error: web[\"error\"].as_str().map(str::to_string),\n            prefix: web[\"prefix\"].as_str().unwrap_or_default().to_string(),\n        })\n    }\n}", replace: "                .and_then(|port| u16::try_from(port).ok())?,\n            error: web[\"error\"].as_str().map(str::to_string),\n            prefix: web[\"prefix\"].as_str().unwrap_or_default().to_string(),\n            proxy: web.get(\"proxy\").cloned().unwrap_or(Value::Null),\n        })\n    }\n}" },
+      { find: "                            .ok_or(\"port must be a number from 1 to 65535\")?,\n                    ),\n                },\n            },\n            \"make_host\" => Self::MakeHost {\n                machines: machine_entries(message)?,", replace: "                            .ok_or(\"port must be a number from 1 to 65535\")?,\n                    ),\n                },\n                proxy: message.get(\"proxy\").filter(|proxy| !proxy.is_null()).cloned(),\n            },\n            \"make_host\" => Self::MakeHost {\n                machines: machine_entries(message)?," },
+      { find: "            DeviceMessage::parse(&web(None)),\n            Ok(DeviceMessage::Web {\n                enabled: None,\n                port: None\n            })\n        ));\n        assert!(matches!(\n            DeviceMessage::parse(&json!({\"type\": \"web\", \"enabled\": true, \"port\": 8080})),\n            Ok(DeviceMessage::Web {\n                enabled: Some(true),\n                port: Some(8080)\n            })\n        ));\n        for bad in [", replace: "            DeviceMessage::parse(&web(None)),\n            Ok(DeviceMessage::Web {\n                enabled: None,\n                port: None,\n                proxy: None\n            })\n        ));\n        assert!(matches!(\n            DeviceMessage::parse(&json!({\"type\": \"web\", \"enabled\": true, \"port\": 8080})),\n            Ok(DeviceMessage::Web {\n                enabled: Some(true),\n                port: Some(8080),\n                proxy: None\n            })\n        ));\n        for bad in [" },
+      { find: "            port: 47472,\n            error: Some(\"this machine isn't the host\".into()),\n            prefix: \"ab\".repeat(32),\n        };\n        let hosting = json!({\"type\": \"hosting\", \"web\": status.to_json()});\n        assert_eq!(WebStatus::parse(&hosting), Some(status));", replace: "            port: 47472,\n            error: Some(\"this machine isn't the host\".into()),\n            prefix: \"ab\".repeat(32),\n            proxy: Value::Null,\n        };\n        let hosting = json!({\"type\": \"hosting\", \"web\": status.to_json()});\n        assert_eq!(WebStatus::parse(&hosting), Some(status));" },
+    ],
+  },
+  {
+    file: "crates/server/src/host.rs",
+    what: "Phone access behind the owner's own reverse proxy: the options, persistence and switch",
+    edits: [
+      { find: "    pub web: Option<u16>,\n    /// Serve the phone requests without `Tailscale-User-Login` too.\n    pub web_local: bool,\n}\n\nimpl Options {\n    /// Parse options for `run`, `start` and `install`, in any order.\n    pub fn parse(args: &[String]) -> Result<Self> {\n        let mut options = Self::default();\n        let port = |arg: &str, port: &str| {\n            let port = port.parse::<u16>().ok().filter(|port| *port > 0);\n            port.with_context(|| format!(\"{arg}: not a port\"))", replace: "    pub web: Option<u16>,\n    /// Serve the phone requests without `Tailscale-User-Login` too.\n    pub web_local: bool,\n    /// Phone access behind the owner's own reverse proxy (`--web-identity-header`,\n    /// `--web-owner`, `--web-host`); given, it replaces the saved settings once\n    /// saved.\n    pub proxy: Option<web::WebProxy>,\n}\n\nimpl Options {\n    /// Parse options for `run`, `start` and `install`, in any order.\n    pub fn parse(args: &[String]) -> Result<Self> {\n        let mut options = Self::default();\n        let mut proxy = web::WebProxy::default();\n        let mut proxied = false;\n        let port = |arg: &str, port: &str| {\n            let port = port.parse::<u16>().ok().filter(|port| *port > 0);\n            port.with_context(|| format!(\"{arg}: not a port\"))" },
+      { find: "                        options.tailnet = Some(port(other, given)?);\n                    } else if let Some(given) = other.strip_prefix(\"--web=\") {\n                        options.web = Some(port(other, given)?);\n                    } else {\n                        bail!(\"unknown option {other:?}; see gentle-shell-server help\");\n                    }", replace: "                        options.tailnet = Some(port(other, given)?);\n                    } else if let Some(given) = other.strip_prefix(\"--web=\") {\n                        options.web = Some(port(other, given)?);\n                    } else if let Some(given) = other.strip_prefix(\"--web-identity-header=\") {\n                        proxy.identity_header = Some(given.to_string());\n                        proxied = true;\n                    } else if let Some(given) = other.strip_prefix(\"--web-owner=\") {\n                        // The service files the options go to don't quote them.\n                        if !given\n                            .bytes()\n                            .all(|byte| byte.is_ascii_alphanumeric() || b\"@._+-\".contains(&byte))\n                        {\n                            bail!(\"--web-owner: a login has only letters, digits and @ . _ + -\");\n                        }\n                        proxy.owner = Some(given.to_string());\n                        proxied = true;\n                    } else if let Some(given) = other.strip_prefix(\"--web-host=\") {\n                        proxy.host = Some(given.to_ascii_lowercase());\n                        proxied = true;\n                    } else {\n                        bail!(\"unknown option {other:?}; see gentle-shell-server help\");\n                    }" },
+      { find: "        if options.allow_identified && options.tailnet.is_none() {\n            bail!(\"--tailnet-allow-identified needs --tailnet\");\n        }\n        Ok(options)\n    }\n", replace: "        if options.allow_identified && options.tailnet.is_none() {\n            bail!(\"--tailnet-allow-identified needs --tailnet\");\n        }\n        if proxied {\n            proxy.validate().map_err(|why| anyhow::anyhow!(\"{why}\"))?;\n            options.proxy = Some(proxy);\n        }\n        Ok(options)\n    }\n" },
+      { find: "        if self.web_local {\n            args.push(\"--web-local\".into());\n        }\n        args\n    }\n}", replace: "        if self.web_local {\n            args.push(\"--web-local\".into());\n        }\n        if let Some(proxy) = &self.proxy {\n            if let Some(header) = &proxy.identity_header {\n                args.push(format!(\"--web-identity-header={header}\"));\n            }\n            if let Some(owner) = &proxy.owner {\n                args.push(format!(\"--web-owner={owner}\"));\n            }\n            if let Some(host) = &proxy.host {\n                args.push(format!(\"--web-host={host}\"));\n            }\n        }\n        args\n    }\n}" },
+      { find: "    };\n    // With --web it serves the phone while host; else as last switched.\n    let web_file = paths.dir.join(\"web.json\");\n    let mut web_switch = tailnet::Switch::read(&web_file, web::DEFAULT_PORT);\n    if let Some(port) = options.web {\n        web_switch = tailnet::Switch {\n            enabled: true,\n            port,\n        };\n        if let Err(error) = web_switch.write(&web_file) {\n            eprintln!(\"could not save the phone access switch: {error:#}\");\n        }\n    }\n    let listener = local::Listener::bind(paths)?;", replace: "    };\n    // With --web it serves the phone while host; else as last switched.\n    let web_file = paths.dir.join(\"web.json\");\n    let (saved_switch, saved_proxy) = web::read_settings(&web_file, web::DEFAULT_PORT);\n    let mut web_switch = saved_switch;\n    let mut web_proxy = match saved_proxy {\n        Ok(proxy) => proxy,\n        Err(why) => {\n            eprintln!(\"{why}\");\n            web::WebProxy::default()\n        }\n    };\n    if let Some(proxy) = &options.proxy {\n        web_proxy = proxy.clone();\n    }\n    if options.web.is_some() || options.proxy.is_some() {\n        if let Some(port) = options.web {\n            web_switch = tailnet::Switch {\n                enabled: true,\n                port,\n            };\n        }\n        if let Err(error) = web::write_settings(&web_file, web_switch, &web_proxy) {\n            eprintln!(\"could not save the phone access settings: {error:#}\");\n        }\n    }\n    let listener = local::Listener::bind(paths)?;" },
+      { find: "        web: Mutex::new(Web {\n            switch: web_switch,\n            local: options.web_local,\n            running: None,\n            error: None,\n            retry: None,", replace: "        web: Mutex::new(Web {\n            switch: web_switch,\n            local: options.web_local,\n            proxy: web_proxy,\n            running: None,\n            error: None,\n            retry: None," },
+      { find: "    }\n    server.apply_hosting(None);\n    // Its own endpoint listens: the hub reaches this machine there.\n    server.apply_web(None, None);\n    match tailnet {\n        Some(bound) => {\n            let listening = server.run_tailnet(bound);", replace: "    }\n    server.apply_hosting(None);\n    // Its own endpoint listens: the hub reaches this machine there.\n    server.apply_web(None, None, None);\n    match tailnet {\n        Some(bound) => {\n            let listening = server.run_tailnet(bound);" },
+      { find: "    switch: tailnet::Switch,\n    /// `--web-local`.\n    local: bool,\n    running: Option<web::Running>,\n    /// Why it doesn't serve although it is switched on.\n    error: Option<String>,", replace: "    switch: tailnet::Switch,\n    /// `--web-local`.\n    local: bool,\n    /// The owner's own reverse proxy settings (the default: tailscale serve).\n    proxy: web::WebProxy,\n    running: Option<web::Running>,\n    /// Why it doesn't serve although it is switched on.\n    error: Option<String>," },
+      { find: "                .as_ref()\n                .map(|running| running.prefix.clone())\n                .unwrap_or_default(),\n        }\n        .to_json();\n        message", replace: "                .as_ref()\n                .map(|running| running.prefix.clone())\n                .unwrap_or_default(),\n            proxy: web.proxy.to_json(),\n        }\n        .to_json();\n        message" },
+      { find: "    /// is switched, while this machine is the host. Its hub runs only while\n    /// it serves; failing to (its port taken), it is tried again every\n    /// [`WEB_RETRY`]. Every local client is told how it stands.\n    fn apply_web(self: &Arc<Self>, enabled: Option<bool>, port: Option<u16>) {\n        let stopped = {\n            let mut web = self.web.lock().unwrap();\n            let before = web.switch;\n            if let Some(enabled) = enabled {\n                web.switch.enabled = enabled;\n            }\n            if let Some(port) = port {\n                web.switch.port = port;\n            }\n            if web.switch != before\n                && let Err(error) = web.switch.write(&self.paths.dir.join(\"web.json\"))\n            {\n                eprintln!(\"could not save the phone access switch: {error:#}\");\n            }\n            let (port, local) = (web.switch.port, web.local);\n            let host = self.role.lock().unwrap().list().host;\n            if !(web.switch.enabled && host) {\n                self.apply_role(false);", replace: "    /// is switched, while this machine is the host. Its hub runs only while\n    /// it serves; failing to (its port taken), it is tried again every\n    /// [`WEB_RETRY`]. Every local client is told how it stands.\n    fn apply_web(\n        self: &Arc<Self>,\n        enabled: Option<bool>,\n        port: Option<u16>,\n        proxy: Option<web::WebProxy>,\n    ) {\n        let stopped = {\n            let mut web = self.web.lock().unwrap();\n            let before = web.switch;\n            let proxy_before = web.proxy.clone();\n            if let Some(enabled) = enabled {\n                web.switch.enabled = enabled;\n            }\n            if let Some(port) = port {\n                web.switch.port = port;\n            }\n            if let Some(proxy) = proxy {\n                web.proxy = proxy;\n            }\n            if (web.switch != before || web.proxy != proxy_before)\n                && let Err(error) = web::write_settings(&self.paths.dir.join(\"web.json\"), web.switch, &web.proxy)\n            {\n                eprintln!(\"could not save the phone access settings: {error:#}\");\n            }\n            let (port, local, proxy) = (web.switch.port, web.local, web.proxy.clone());\n            let host = self.role.lock().unwrap().list().host;\n            if !(web.switch.enabled && host) {\n                self.apply_role(false);" },
+      { find: "            } else if web\n                .running\n                .as_ref()\n                .is_some_and(|running| running.port == port)\n            {\n                self.apply_role(true);\n                None", replace: "            } else if web\n                .running\n                .as_ref()\n                .is_some_and(|running| running.matches(port, &proxy))\n            {\n                self.apply_role(true);\n                None" },
+      { find: "                    let hub = self\n                        .apply_role(true)\n                        .ok_or_else(|| anyhow::anyhow!(NOT_HOST))?;\n                    bound.serve(hub, local)\n                });\n                match started {\n                    Ok(running) => {", replace: "                    let hub = self\n                        .apply_role(true)\n                        .ok_or_else(|| anyhow::anyhow!(NOT_HOST))?;\n                    bound.serve(hub, local, proxy)\n                });\n                match started {\n                    Ok(running) => {" },
+      { find: "                    if server.stopping() {\n                        return;\n                    }\n                    server.apply_web(None, None);\n                }\n            });\n        match spawned {", replace: "                    if server.stopping() {\n                        return;\n                    }\n                    server.apply_web(None, None, None);\n                }\n            });\n        match spawned {" },
+      { find: "            wire::machine_list(role.list())\n        };\n        self.tell(&list, |via| via != Via::Paired);\n        self.apply_web(None, None);\n        Ok(None)\n    }\n", replace: "            wire::machine_list(role.list())\n        };\n        self.tell(&list, |via| via != Via::Paired);\n        self.apply_web(None, None, None);\n        Ok(None)\n    }\n" },
+      { find: "                    None => Ok(Some(self.hosting_message())),\n                }\n            }\n            DeviceMessage::Web { enabled, port } => {\n                only_here(\"switch phone access\")?;\n                if enabled.is_none() && port.is_none() {\n                    return Ok(Some(self.hosting_message()));\n                }\n                // Every local client hears the `hosting` that follows.\n                self.apply_web(enabled, port);\n                Ok(None)\n            }\n            DeviceMessage::MakeHost { machines } => {", replace: "                    None => Ok(Some(self.hosting_message())),\n                }\n            }\n            DeviceMessage::Web {\n                enabled,\n                port,\n                proxy,\n            } => {\n                only_here(\"switch phone access\")?;\n                if enabled.is_none() && port.is_none() && proxy.is_none() {\n                    return Ok(Some(self.hosting_message()));\n                }\n                // Every local client hears the `hosting` that follows.\n                let saved = proxy\n                    .as_ref()\n                    .map(|value| {\n                        web::WebProxy::from_json(value)\n                            .map_err(|why| format!(\"invalid proxy settings: {why}\"))\n                    })\n                    .transpose()?;\n                self.apply_web(enabled, port, saved);\n                Ok(None)\n            }\n            DeviceMessage::MakeHost { machines } => {" },
+      { find: "                };\n                if let Some(list) = changed {\n                    self.tell(&list, |via| via != Via::Paired);\n                    self.apply_web(None, None);\n                }\n                let outcome = match outcome {\n                    Ok(crate::role::FirstHostOutcome::Applied) => wire::FirstHostOutcome::Applied,", replace: "                };\n                if let Some(list) = changed {\n                    self.tell(&list, |via| via != Via::Paired);\n                    self.apply_web(None, None, None);\n                }\n                let outcome = match outcome {\n                    Ok(crate::role::FirstHostOutcome::Applied) => wire::FirstHostOutcome::Applied," },
+      { find: "            web: Mutex::new(Web {\n                switch: tailnet::Switch::read(&paths.dir.join(\"web.json\"), web::DEFAULT_PORT),\n                local: false,\n                running: None,\n                error: None,\n                retry: None,", replace: "            web: Mutex::new(Web {\n                switch: tailnet::Switch::read(&paths.dir.join(\"web.json\"), web::DEFAULT_PORT),\n                local: false,\n                proxy: Default::default(),\n                running: None,\n                error: None,\n                retry: None," },
+    ],
+  },
+  {
+    file: "crates/server/src/main.rs",
+    what: "Document the proxy options in the server help",
+    edits: [
+      { find: "                              machine's owner in Tailscale gets in\n  --web-local                 Also serve requests that don't come through\n                              tailscale serve (testing on this machine)\n\nWithout --tailnet, the server listens on the tailnet when Gentle Shell Desktop\non this machine switched it on (Configuration > Remote access > Reachable from", replace: "                              machine's owner in Tailscale gets in\n  --web-local                 Also serve requests that don't come through\n                              tailscale serve (testing on this machine)\n  --web-identity-header=NAME  Behind your own reverse proxy: the header it\n                              names the signed-in user with, instead of\n                              Tailscale-User-Login (e.g.\n                              Cf-Access-Authenticated-User-Email)\n  --web-owner=LOGIN           With --web-identity-header: the login that\n                              header must carry\n  --web-host=NAME             With the proxy: the public host name it serves\n                              as, let in like this machine's MagicDNS name\n\nWithout --tailnet, the server listens on the tailnet when Gentle Shell Desktop\non this machine switched it on (Configuration > Remote access > Reachable from" },
+    ],
+  },
+  {
+    file: "crates/server/src/web.rs",
+    what: "Phone access behind the owner's own reverse proxy: identity header, owner and public host",
+    edits: [
+      { find: "/// The port phone access listens on unless told another.\npub const DEFAULT_PORT: u16 = 47472;\n\n/// How often an idle event stream gets a comment, so proxies keep it and a\n/// phone that left is noticed.\nconst KEEP_ALIVE: Duration = Duration::from_secs(15);", replace: "/// The port phone access listens on unless told another.\npub const DEFAULT_PORT: u16 = 47472;\n\n/// Behind the owner's own reverse proxy (Cloudflare Tunnel, a reverse proxy\n/// with an identity provider): the header the proxy names the signed-in user\n/// with, the login it must carry, and the public host it serves as. All\n/// three empty when phone access is reached through `tailscale serve`.\n///\n/// `bind`/`trusted` are not here: the proxy reaches the loopback listener,\n/// so the peer stays `127.0.0.1` and the address never widens.\n#[derive(Debug, Clone, Default, PartialEq, Eq)]\npub struct WebProxy {\n    /// The header the proxy names who is behind it with, instead of\n    /// `Tailscale-User-Login`.\n    pub identity_header: Option<String>,\n    /// The login that header must name.\n    pub owner: Option<String>,\n    /// The name the proxy serves it as, let in as `Host` like the machine's\n    /// own MagicDNS name; lowercase, without a port.\n    pub host: Option<String>,\n}\n\nimpl WebProxy {\n    /// Why these settings can't be used together; none when they can.\n    pub fn validate(&self) -> Result<(), String> {\n        if let Some(header) = &self.identity_header\n            && (header.is_empty()\n                || !header\n                    .bytes()\n                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))\n        {\n            return Err(\"the identity header must be a header name (letters, digits and -)\".into());\n        }\n        if self\n            .owner\n            .as_ref()\n            .is_some_and(|owner| owner.trim().is_empty())\n        {\n            return Err(\"the owner can't be empty\".into());\n        }\n        if self.identity_header.is_some() != self.owner.is_some() {\n            return Err(\"an identity header and an owner go together\".into());\n        }\n        if let Some(host) = &self.host\n            && !is_host_name(host)\n        {\n            return Err(\"the public host must be a host name, without scheme or port\".into());\n        }\n        Ok(())\n    }\n\n    /// As `web.json`, the `web` message and `hosting`'s `web` carry it.\n    pub fn to_json(&self) -> Value {\n        json!({\n            \"identityHeader\": self.identity_header,\n            \"owner\": self.owner,\n            \"host\": self.host,\n        })\n    }\n\n    /// Settings from `value` ([`Self::to_json`]), checked ([`Self::validate`]);\n    /// a missing or `null` field is its default, and an empty string is no value.\n    pub fn from_json(value: &Value) -> Result<Self, String> {\n        if !value.is_object() {\n            return Err(\"proxy must be an object\".into());\n        }\n        let text = |field: &str| -> Result<Option<String>, String> {\n            match &value[field] {\n                Value::Null => Ok(None),\n                Value::String(text) if text.trim().is_empty() => Ok(None),\n                Value::String(text) => Ok(Some(text.trim().to_string())),\n                _ => Err(format!(\"{field} must be text\")),\n            }\n        };\n        let proxy = Self {\n            identity_header: text(\"identityHeader\")?,\n            owner: text(\"owner\")?,\n            host: text(\"host\")?.map(|host| host.to_ascii_lowercase()),\n        };\n        proxy.validate()?;\n        Ok(proxy)\n    }\n}\n\n/// Whether `host` is a host name: labels of letters, digits and `-`, at most\n/// 253 characters. Lowercase (`host_name` already is).\nfn is_host_name(host: &str) -> bool {\n    !host.is_empty()\n        && host.len() <= 253\n        && host.split('.').all(|label| {\n            !label.is_empty()\n                && label.len() <= 63\n                && label\n                    .bytes()\n                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')\n        })\n}\n\n/// How often an idle event stream gets a comment, so proxies keep it and a\n/// phone that left is noticed.\nconst KEEP_ALIVE: Duration = Duration::from_secs(15);" },
+      { find: "    pub port: u16,\n    /// The secret first path segment it serves under.\n    pub prefix: String,\n    stop: Arc<AtomicBool>,\n    threads: Vec<std::thread::JoinHandle<()>>,\n}", replace: "    pub port: u16,\n    /// The secret first path segment it serves under.\n    pub prefix: String,\n    /// The proxy settings it was started with: changing them restarts it.\n    proxy: WebProxy,\n    stop: Arc<AtomicBool>,\n    threads: Vec<std::thread::JoinHandle<()>>,\n}" },
+      { find: "            let _ = thread.join();\n        }\n    }\n}\n\n/// Phone access bound to its port, not serving yet.", replace: "            let _ = thread.join();\n        }\n    }\n\n    /// Whether this run was started with `port` and `proxy`, so it still serves\n    /// what the current switch and proxy settings ask for.\n    pub fn matches(&self, port: u16, proxy: &WebProxy) -> bool {\n        self.port == port && self.proxy == *proxy\n    }\n}\n\n/// Phone access bound to its port, not serving yet." },
+      { find: "impl Bound {\n    /// Serve `hub`'s machines; `local`: without `Tailscale-User-Login` too\n    /// (`--web-local`). Failing, nothing it started is left listening.\n    pub fn serve(self, hub: Arc<Hub>, local: bool) -> Result<Running> {\n        // Notifications: a phone that subscribed hears of what needs its\n        // owner while phone access serves; one sender per hub, however\n        // often serving starts again.\n        let push = notifications(&hub, &self.state);\n        let auth = Arc::new(Auth {\n            local,\n            prefix: self.prefix.clone(),\n            machine: Mutex::default(),\n            push,", replace: "impl Bound {\n    /// Serve `hub`'s machines; `local`: without `Tailscale-User-Login` too\n    /// (`--web-local`). Failing, nothing it started is left listening.\n    pub fn serve(self, hub: Arc<Hub>, local: bool, proxy: WebProxy) -> Result<Running> {\n        // Notifications: a phone that subscribed hears of what needs its\n        // owner while phone access serves; one sender per hub, however\n        // often serving starts again.\n        let push = notifications(&hub, &self.state);\n        let auth = Arc::new(Auth {\n            local,\n            proxy: proxy.clone(),\n            prefix: self.prefix.clone(),\n            machine: Mutex::default(),\n            push," },
+      { find: "        let mut running = Running {\n            port: self.port,\n            prefix: self.prefix,\n            stop: Arc::new(AtomicBool::new(false)),\n            threads: Vec::new(),\n        };", replace: "        let mut running = Running {\n            port: self.port,\n            prefix: self.prefix,\n            proxy,\n            stop: Arc::new(AtomicBool::new(false)),\n            threads: Vec::new(),\n        };" },
+      { find: "struct Auth {\n    /// `--web-local`: requests without `Tailscale-User-Login` too.\n    local: bool,\n    prefix: String,\n    /// What Tailscale says of this machine, and when it was read.\n    machine: Mutex<Option<(Instant, Machine)>>,", replace: "struct Auth {\n    /// `--web-local`: requests without `Tailscale-User-Login` too.\n    local: bool,\n    /// Behind the owner's own reverse proxy; the default without.\n    proxy: WebProxy,\n    prefix: String,\n    /// What Tailscale says of this machine, and when it was read.\n    machine: Mutex<Option<(Instant, Machine)>>," },
+      { find: "    }\n}\n\n/// The secret path prefix, 64 hex digits, owner-only in `<state>/web-prefix`;\n/// made on first use, and again once that file is deleted.\nfn prefix(state: &Path) -> Result<String> {", replace: "    }\n}\n\n/// The phone access switch and the proxy settings saved in `file`.\n///\n/// The switch is the same file `tailnet::Switch::read` reads (`enabled`,\n/// `port`); the proxy is read from the same object's extra fields. A file\n/// that cannot be read or whose proxy fields are invalid is `Err(why)` for\n/// the proxy, never a silently different setting.\npub fn read_settings(file: &Path, default_port: u16) -> (crate::tailnet::Switch, Result<WebProxy, String>) {\n    let switch = crate::tailnet::Switch::read(file, default_port);\n    let proxy = match std::fs::read_to_string(file) {\n        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(WebProxy::default()),\n        Err(error) => Err(error.to_string()),\n        Ok(text) => serde_json::from_str::<Value>(&text)\n            .map_err(|error| error.to_string())\n            .and_then(|saved| WebProxy::from_json(&saved)),\n    };\n    let proxy = proxy.map_err(|why| {\n        format!(\"the saved proxy settings are invalid: {why}; save them again or remove web.json\")\n    });\n    (switch, proxy)\n}\n\n/// Keep `switch` and `proxy` in `file`, owner only: `{\"enabled\",\"port\"}`, and\n/// the proxy's fields when it isn't the default.\npub fn write_settings(file: &Path, switch: crate::tailnet::Switch, proxy: &WebProxy) -> Result<()> {\n    let mut text = json!({\"enabled\": switch.enabled, \"port\": switch.port});\n    if *proxy != WebProxy::default()\n        && let (Some(text), Value::Object(fields)) = (text.as_object_mut(), proxy.to_json())\n    {\n        text.extend(fields);\n    }\n    crate::saved::write_private(file, &text.to_string())\n}\n\n/// The secret path prefix, 64 hex digits, owner-only in `<state>/web-prefix`;\n/// made on first use, and again once that file is deleted.\nfn prefix(state: &Path) -> Result<String> {" },
+      { find: "    (secret && rest.starts_with('/')).then_some(rest)\n}\n\n/// Whether a request from `peer` naming `host`, with the\n/// `Tailscale-User-Login` `login`, is served; why not. `machine` reads this\n/// machine as Tailscale says it.\nfn admit(\n    peer: IpAddr,\n    host: Option<&str>,\n    login: Option<&str>,\n    local: bool,\n    machine: impl Fn() -> Result<Machine, String>,\n) -> Result<(), String> {\n    if !peer.is_loopback() {", replace: "    (secret && rest.starts_with('/')).then_some(rest)\n}\n\n/// Whether a request from `peer` naming `host`, whose headers `header`\n/// reads (every value of one), is served; why not. A login header sent\n/// twice names nobody. `machine` reads this machine as Tailscale says it,\n/// and is not asked when `proxy` names the owner's login header.\nfn admit<'a>(\n    peer: IpAddr,\n    host: Option<&str>,\n    header: impl Fn(&str) -> Vec<&'a str>,\n    local: bool,\n    proxy: &WebProxy,\n    machine: impl Fn() -> Result<Machine, String>,\n) -> Result<(), String> {\n    if !peer.is_loopback() {" },
+      { find: "    let named = match name.as_str() {\n        \"127.0.0.1\" | \"localhost\" | \"::1\" => true,\n        \"\" => false,\n        name => machine().is_ok_and(|machine| {\n            machine\n                .name", replace: "    let named = match name.as_str() {\n        \"127.0.0.1\" | \"localhost\" | \"::1\" => true,\n        \"\" => false,\n        // The owner's own proxy serves it under this name.\n        name if proxy.host.as_deref().is_some_and(|own| own == name) => true,\n        name => machine().is_ok_and(|machine| {\n            machine\n                .name" },
+      { find: "    if !named {\n        return Err(\"phone access answers only as this machine or its own tailnet name\".into());\n    }\n    match login {\n        Some(login) => {\n            let owner = machine()?.owner;\n            if owner.is_empty() {\n                Err(\"this machine is tagged in Tailscale, so it has no owner to let in\".into())\n            } else if owner == login {\n                Ok(())\n            } else {\n                Err(format!(\"{login} is not this machine's owner in Tailscale\"))\n            }\n        }\n        None if local => Ok(()),\n        None => Err(\"phone access answers through tailscale serve, to this machine's owner\".into()),\n    }\n}\n", replace: "    if !named {\n        return Err(\"phone access answers only as this machine or its own tailnet name\".into());\n    }\n    // With the proxy's header, a request without it is refused from every\n    // peer, this machine included: `--web-local` doesn't open it.\n    if let (Some(name), Some(owner)) = (&proxy.identity_header, &proxy.owner) {\n        return match header(name).as_slice() {\n            [login] if login.trim().eq_ignore_ascii_case(owner.trim()) => Ok(()),\n            [login] => Err(format!(\"{} is not phone access's owner\", login.trim())),\n            _ => Err(\"phone access answers through your proxy, to its owner\".into()),\n        };\n    }\n    match header(\"tailscale-user-login\").as_slice() {\n        [login] => {\n            let owner = machine()?.owner;\n            if owner.is_empty() {\n                Err(\"this machine is tagged in Tailscale, so it has no owner to let in\".into())\n            } else if owner == *login {\n                Ok(())\n            } else {\n                Err(format!(\"{login} is not this machine's owner in Tailscale\"))\n            }\n        }\n        [] if local => Ok(()),\n        _ => Err(\"phone access answers through tailscale serve, to this machine's owner\".into()),\n    }\n}\n" },
+      { find: "            .map(|(_, value)| value.as_str())\n    }\n\n    fn query(&self, name: &str) -> Option<&str> {\n        self.query.get(name).map(String::as_str)\n    }", replace: "            .map(|(_, value)| value.as_str())\n    }\n\n    fn header_values(&self, name: &str) -> Vec<&str> {\n        self.headers\n            .iter()\n            .filter(|(key, _)| key.eq_ignore_ascii_case(name))\n            .map(|(_, value)| value.as_str())\n            .collect()\n    }\n\n    fn query(&self, name: &str) -> Option<&str> {\n        self.query.get(name).map(String::as_str)\n    }" },
+      { find: "    let admitted = admit(\n        peer.ip(),\n        request.header(\"host\"),\n        request.header(\"tailscale-user-login\"),\n        auth.local,\n        || auth.machine(),\n    )\n    // Only what changes something needs to come from its own pages: a GET", replace: "    let admitted = admit(\n        peer.ip(),\n        request.header(\"host\"),\n        |name| request.header_values(name),\n        auth.local,\n        &auth.proxy,\n        || auth.machine(),\n    )\n    // Only what changes something needs to come from its own pages: a GET" },
+      { find: "        })\n    }\n\n    #[test]\n    fn only_this_machine_named_as_itself_or_its_own_tailnet_name_gets_in() {\n        let loopback: IpAddr = \"127.0.0.1\".parse().unwrap();", replace: "        })\n    }\n\n    /// `admit` for the tailscale-serve path: one login header value, no proxy.\n    fn admit_login(\n        peer: IpAddr,\n        host: Option<&str>,\n        login: Option<&str>,\n        local: bool,\n        machine: impl Fn() -> Result<Machine, String>,\n    ) -> Result<(), String> {\n        admit(\n            peer,\n            host,\n            |name| {\n                if name.eq_ignore_ascii_case(\"tailscale-user-login\") {\n                    login.into_iter().collect()\n                } else {\n                    Vec::new()\n                }\n            },\n            local,\n            &WebProxy::default(),\n            machine,\n        )\n    }\n\n    #[test]\n    fn only_this_machine_named_as_itself_or_its_own_tailnet_name_gets_in() {\n        let loopback: IpAddr = \"127.0.0.1\".parse().unwrap();" },
+      { find: "        let local = Some(\"127.0.0.1:47472\");\n        // The owner through tailscale serve.\n        assert!(\n            admit(\n                loopback,\n                Some(\"Box.Tail1.ts.net\"),\n                Some(\"me@example.com\"),", replace: "        let local = Some(\"127.0.0.1:47472\");\n        // The owner through tailscale serve.\n        assert!(\n            admit_login(\n                loopback,\n                Some(\"Box.Tail1.ts.net\"),\n                Some(\"me@example.com\")," },
+      { find: "            .is_ok()\n        );\n        assert!(\n            admit(\n                \"::1\".parse().unwrap(),\n                Some(\"[::1]:47472\"),\n                Some(\"me@example.com\"),", replace: "            .is_ok()\n        );\n        assert!(\n            admit_login(\n                \"::1\".parse().unwrap(),\n                Some(\"[::1]:47472\"),\n                Some(\"me@example.com\")," },
+      { find: "        );\n        // Another machine of the tailnet is not this one.\n        assert_eq!(\n            admit(\n                loopback,\n                Some(\"other.tail1.ts.net\"),\n                Some(\"me@example.com\"),", replace: "        );\n        // Another machine of the tailnet is not this one.\n        assert_eq!(\n            admit_login(\n                loopback,\n                Some(\"other.tail1.ts.net\"),\n                Some(\"me@example.com\")," },
+      { find: "        );\n        // Someone else, or nobody without --web-local.\n        assert_eq!(\n            admit(loopback, local, Some(\"you@example.com\"), true, owner),\n            Err(\"you@example.com is not this machine's owner in Tailscale\".into())\n        );\n        assert!(admit(loopback, local, None, false, owner).is_err());\n        assert!(admit(loopback, Some(\"localhost:47472\"), None, true, owner).is_ok());\n        // Not from this machine, or a page renamed to loopback.\n        assert!(admit(\"100.64.0.2\".parse().unwrap(), local, None, true, owner).is_err());\n        assert!(admit(loopback, Some(\"evil.example:47472\"), None, true, owner).is_err());\n        assert!(admit(loopback, None, None, true, owner).is_err());\n        // Tailscale can't say who owns the machine, or it is tagged: nobody.\n        let unknown = || Err(\"tailscale is not running\".to_string());\n        assert!(admit(loopback, local, Some(\"me@example.com\"), false, unknown).is_err());\n        assert!(admit(loopback, Some(\"box.tail1.ts.net\"), None, true, unknown).is_err());\n        let tagged = || machine(\"\");\n        assert!(admit(loopback, local, Some(\"\"), false, tagged).is_err());\n    }\n\n    #[test]\n    fn what_tailscale_says_of_this_machine_is_read_again_after_five_minutes() {\n        let auth = Auth {\n            local: false,\n            prefix: String::new(),\n            machine: Mutex::default(),\n            push: None,", replace: "        );\n        // Someone else, or nobody without --web-local.\n        assert_eq!(\n            admit_login(loopback, local, Some(\"you@example.com\"), true, owner),\n            Err(\"you@example.com is not this machine's owner in Tailscale\".into())\n        );\n        assert!(admit_login(loopback, local, None, false, owner).is_err());\n        assert!(admit_login(loopback, Some(\"localhost:47472\"), None, true, owner).is_ok());\n        // Not from this machine, or a page renamed to loopback.\n        assert!(admit_login(\"100.64.0.2\".parse().unwrap(), local, None, true, owner).is_err());\n        assert!(admit_login(loopback, Some(\"evil.example:47472\"), None, true, owner).is_err());\n        assert!(admit_login(loopback, None, None, true, owner).is_err());\n        // Tailscale can't say who owns the machine, or it is tagged: nobody.\n        let unknown = || Err(\"tailscale is not running\".to_string());\n        assert!(admit_login(loopback, local, Some(\"me@example.com\"), false, unknown).is_err());\n        assert!(admit_login(loopback, Some(\"box.tail1.ts.net\"), None, true, unknown).is_err());\n        let tagged = || machine(\"\");\n        assert!(admit_login(loopback, local, Some(\"\"), false, tagged).is_err());\n    }\n\n    /// A proxy config like the one Cloudflare Access needs: an identity\n    /// header, the owner's login, and the public host name.\n    fn cloudflare_proxy() -> WebProxy {\n        WebProxy {\n            identity_header: Some(\"Cf-Access-Authenticated-User-Email\".into()),\n            owner: Some(\"me@example.com\".into()),\n            host: Some(\"shell.example.com\".into()),\n        }\n    }\n\n    fn admit_proxy(\n        host: Option<&str>,\n        headers: &[(&str, &str)],\n        local: bool,\n        proxy: &WebProxy,\n    ) -> Result<(), String> {\n        admit(\n            \"127.0.0.1\".parse().unwrap(),\n            host,\n            |name| {\n                headers\n                    .iter()\n                    .filter(|(key, _)| key.eq_ignore_ascii_case(name))\n                    .map(|(_, value)| *value)\n                    .collect()\n            },\n            local,\n            proxy,\n            || machine(\"me@example.com\"),\n        )\n    }\n\n    #[test]\n    fn a_proxy_identity_header_and_public_host_are_admitted() {\n        let proxy = cloudflare_proxy();\n        let header = \"Cf-Access-Authenticated-User-Email\";\n        // The owner behind the proxy, on the proxy's public host.\n        assert!(admit_proxy(Some(\"shell.example.com\"), &[(header, \"me@example.com\")], false, &proxy).is_ok());\n        // A header naming someone else is refused.\n        assert_eq!(\n            admit_proxy(Some(\"shell.example.com\"), &[(header, \"you@example.com\")], false, &proxy),\n            Err(\"you@example.com is not phone access's owner\".into())\n        );\n        // No header, or the header twice, names nobody.\n        assert!(admit_proxy(Some(\"shell.example.com\"), &[], true, &proxy).is_err());\n        assert!(admit_proxy(Some(\"shell.example.com\"), &[(header, \"me@example.com\"), (header, \"me@example.com\")], false, &proxy).is_err());\n        // The public host is accepted, another one is not.\n        assert!(admit_proxy(Some(\"evil.example.com\"), &[(header, \"me@example.com\")], false, &proxy).is_err());\n    }\n\n    #[test]\n    fn proxy_settings_round_trip_and_reject_bad_values() {\n        let proxy = cloudflare_proxy();\n        assert_eq!(WebProxy::from_json(&proxy.to_json()).unwrap(), proxy);\n        // An identity header needs the owner, and the reverse.\n        let only_header = WebProxy { identity_header: Some(\"X-Auth\".into()), ..Default::default() };\n        assert!(only_header.validate().is_err());\n        let only_owner = WebProxy { owner: Some(\"me@example.com\".into()), ..Default::default() };\n        assert!(only_owner.validate().is_err());\n        // A header must be a header name; a host must be a host name.\n        for bad in [\"X Auth\", \"X:Auth\", \"\"] {\n            assert!(WebProxy { identity_header: Some(bad.into()), owner: Some(\"me@x\".into()), ..Default::default() }.validate().is_err(), \"{bad}\");\n        }\n        for bad in [\"https://x.com\", \"x.com/path\", \"a b\", \"\"] {\n            assert!(WebProxy { host: Some(bad.into()), ..Default::default() }.validate().is_err(), \"{bad}\");\n        }\n        // Settings are still saved as tailscale serve when the object is empty.\n        assert_eq!(WebProxy::from_json(&json!({})).unwrap(), WebProxy::default());\n        assert_eq!(WebProxy::from_json(&json!({\"identityHeader\": null, \"owner\": null, \"host\": null})).unwrap(), WebProxy::default());\n    }\n\n    #[test]\n    fn what_tailscale_says_of_this_machine_is_read_again_after_five_minutes() {\n        let auth = Auth {\n            local: false,\n            proxy: WebProxy::default(),\n            prefix: String::new(),\n            machine: Mutex::default(),\n            push: None," },
+    ],
+  },
+  {
+    file: "crates/core/src/transcript.rs",
+    what: "Remember when each message was sent and how fast each answer streamed",
+    edits: [
+      {
+        find: `use serde_json::Value;
+
+pub mod steps;`,
+        replace: `use std::collections::HashMap;
+use std::time::Instant;
+
+use serde_json::Value;
+
+pub mod steps;
+
+/// How a finished answer performed: wall time and output speed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnswerStats {
+    pub duration_ms: u64,
+    pub tok_per_sec: f64,
+}`,
+      },
+      {
+        find: `pub struct Transcript {
+    pub items: Vec<Item>,
+    /// Index into \`items\` of the assistant message being streamed.
+    streaming: Option<usize>,
+    pub running: bool,
+    pub last_usage: Option<Usage>,`,
+        replace: `pub struct Transcript {
+    pub items: Vec<Item>,
+    /// Index into \`items\` of the assistant message being streamed.
+    streaming: Option<usize>,
+    pub running: bool,
+    pub last_usage: Option<Usage>,
+    /// When each user message was sent (Unix ms), by item index.
+    pub user_times: HashMap<usize, u64>,
+    /// How each finished answer performed, by item index.
+    pub answer_stats: HashMap<usize, AnswerStats>,
+    /// When the answer being streamed started.
+    stream_started: Option<Instant>,`,
+      },
+      {
+        find: `            last_usage: None,
+            dirty: Some(Dirty {`,
+        replace: `            last_usage: None,
+            user_times: HashMap::new(),
+            answer_stats: HashMap::new(),
+            stream_started: None,
+            dirty: Some(Dirty {`,
+      },
+      {
+        find: `    pub fn streaming_item(&self) -> Option<usize> {
+        self.streaming
+    }`,
+        replace: `    pub fn streaming_item(&self) -> Option<usize> {
+        self.streaming
+    }
+
+    /// When user message \`ix\` was sent, in Unix milliseconds.
+    pub fn user_time(&self, ix: usize) -> Option<u64> {
+        self.user_times.get(&ix).copied()
+    }
+
+    /// How answer \`ix\` performed once it finished.
+    pub fn answer_stats(&self, ix: usize) -> Option<AnswerStats> {
+        self.answer_stats.get(&ix).copied()
+    }`,
+      },
+      {
+        find: `    pub fn replace_history(&mut self, old_len: usize, mut history: Transcript) {
+        let start = old_len.min(self.items.len());
+        self.streaming = self
+            .streaming
+            .and_then(|ix| ix.checked_sub(start))
+            .map(|ix| history.items.len() + ix);
+        history.items.extend(self.items.drain(start..));
+        self.items = history.items;
+        self.dirty = Some(Dirty {
+            from: 0,
+            reset: true,
+        });
+    }`,
+        replace: `    pub fn replace_history(&mut self, old_len: usize, mut history: Transcript) {
+        let start = old_len.min(self.items.len());
+        self.streaming = self
+            .streaming
+            .and_then(|ix| ix.checked_sub(start))
+            .map(|ix| history.items.len() + ix);
+        let offset = history.items.len();
+        let moved_times: Vec<(usize, u64)> = self
+            .user_times
+            .iter()
+            .filter(|(ix, _)| **ix >= start)
+            .map(|(ix, at)| (offset + (ix - start), *at))
+            .collect();
+        let moved_stats: Vec<(usize, AnswerStats)> = self
+            .answer_stats
+            .iter()
+            .filter(|(ix, _)| **ix >= start)
+            .map(|(ix, stats)| (offset + (ix - start), *stats))
+            .collect();
+        history.items.extend(self.items.drain(start..));
+        self.items = history.items;
+        self.user_times = history.user_times;
+        self.user_times.extend(moved_times);
+        self.answer_stats = history.answer_stats;
+        self.answer_stats.extend(moved_stats);
+        self.stream_started = None;
+        self.dirty = Some(Dirty {
+            from: 0,
+            reset: true,
+        });
+    }`,
+      },
+      {
+        find: `    pub fn load_window(&mut self, messages: &[Value], paged: bool) {
+        self.items.clear();
+        self.streaming = None;`,
+        replace: `    pub fn load_window(&mut self, messages: &[Value], paged: bool) {
+        self.items.clear();
+        self.streaming = None;
+        self.user_times.clear();
+        self.answer_stats.clear();
+        self.stream_started = None;`,
+      },
+      {
+        find: `                if images.is_empty() && is_agent_wake(&text) {
+                    return;
+                }
+                self.push(Item::User { text, images });`,
+        replace: `                if images.is_empty() && is_agent_wake(&text) {
+                    return;
+                }
+                let at = message["timestamp"].as_u64().unwrap_or_else(|| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as u64)
+                });
+                let index = self.items.len();
+                self.user_times.insert(index, at);
+                self.push(Item::User { text, images });`,
+      },
+      {
+        find: `                self.streaming = Some(self.items.len() - 1);
+            }
+            _ => {}`,
+        replace: `                self.streaming = Some(self.items.len() - 1);
+                self.stream_started = Some(Instant::now());
+            }
+            _ => {}`,
+      },
+      {
+        find: `        if let Some(usage) = parse_usage(&message["usage"]) {
+            self.last_usage = Some(usage);
+        }
+    }
+
+    fn push_custom`,
+        replace: `        if let Some(usage) = parse_usage(&message["usage"]) {
+            self.last_usage = Some(usage);
+        }
+        if let Some(started) = self.stream_started.take() {
+            let elapsed = started.elapsed();
+            if elapsed.as_millis() >= 50 {
+                let output = parse_usage(&message["usage"]).map_or(0, |u| u.output);
+                let secs = elapsed.as_secs_f64();
+                self.answer_stats.insert(
+                    index,
+                    AnswerStats {
+                        duration_ms: elapsed.as_millis() as u64,
+                        tok_per_sec: if secs > 0.0 { output as f64 / secs } else { 0.0 },
+                    },
+                );
+            }
+        }
+    }
+
+    fn push_custom`,
+      },
+      {
+        find: `    fn close_stream(&mut self) {
+        if let Some(index) = self.streaming.take()`,
+        replace: `    fn close_stream(&mut self) {
+        self.stream_started = None;
+        if let Some(index) = self.streaming.take()`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/usage/mod.rs",
+    what: "Share the local UTC offset helper with the session view",
+    edits: [
+      {
+        find: "mod stats;",
+        replace: "pub(crate) mod stats;",
+      },
+    ],
+  },
+  {
+    file: "crates/app/Cargo.toml",
+    what: "Read the Windows time zone for local message times",
+    edits: [
+      {
+        find: `    "Win32_System_Threading",
+    "Win32_System_Variant",`,
+        replace: `    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_Variant",`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/usage/stats.rs",
+    what: "Probe the local UTC offset on Windows",
+    edits: [
+      {
+        find: `                return Some(if t[0] == b'-' { -secs } else { secs });
+            }
+        }
+    }
+    None
+}`,
+        replace: `                return Some(if t[0] == b'-' { -secs } else { secs });
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+        // SAFETY: the call fills a plain output struct of ours.
+        unsafe {
+            let mut zone = std::mem::zeroed::<TIME_ZONE_INFORMATION>();
+            let id = GetTimeZoneInformation(&mut zone);
+            if id != u32::MAX {
+                let bias = zone.Bias
+                    + if id == 2 {
+                        zone.DaylightBias
+                    } else {
+                        zone.StandardBias
+                    };
+                return Some(-i64::from(bias) * 60);
+            }
+        }
+    }
+    None
+}`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view.rs",
+    what: "Show when a message was sent and how fast each answer ran",
+    edits: [
+      {
+        find: `                v_flex()
+                    .w_full()
+                    .group("user")
+                    .child(bubble)
+                    .child(self.render_message_actions(ix, cx))
+                    .into_any_element()`,
+        replace: `                let sent = self.transcript.user_time(ix).map(local_hhmm);
+                v_flex()
+                    .w_full()
+                    .group("user")
+                    .child(bubble)
+                    .when_some(sent, |this, sent| {
+                        this.child(
+                            div()
+                                .w_full()
+                                .pt(px(2.))
+                                .text_right()
+                                .text_size(rems(10. / 16.))
+                                .text_color(ui::faint())
+                                .child(sent),
+                        )
+                    })
+                    .child(self.render_message_actions(ix, cx))
+                    .into_any_element()`,
+      },
+      {
+        find: `                if let Some(hint) = self.balance_hint(ix, cx) {
+                    column = column.child(hint);
+                }
+                if !*streaming && has_text {`,
+        replace: `                if let Some(hint) = self.balance_hint(ix, cx) {
+                    column = column.child(hint);
+                }
+                if let Some(stats) = self.transcript.answer_stats(ix) {
+                    column = column.child(
+                        div()
+                            .text_size(rems(10.5 / 16.))
+                            .text_color(ui::faint())
+                            .child(format!(
+                                "{} · {:.1} tok/s",
+                                ui::format_duration(stats.duration_ms),
+                                stats.tok_per_sec
+                            )),
+                    );
+                }
+                if !*streaming && has_text {`,
+      },
+      {
+        find: `fn clock(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
+}`,
+        replace: `fn clock(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
+}
+
+/// \`HH:MM\` in the computer's own time for a Unix-ms timestamp.
+fn local_hhmm(ms: u64) -> String {
+    let secs = (ms / 1000) as i64 + crate::features::usage::stats::local_offset_secs();
+    let day = secs.rem_euclid(86_400);
+    format!("{:02}:{:02}", day / 3_600, (day % 3_600) / 60)
+}`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view/activity.rs",
+    what: "Show a live token rate beside the turn clock",
+    edits: [
+      {
+        find: `                this.when_some(since, |this, since| {
+                    this.child(
+                        div()
+                            .font_family(ui::mono())
+                            .text_size(ui::code_rems(11.))
+                            .text_color(ui::muted())
+                            .child(clock(since.elapsed())),
+                    )
+                    .child(ui::each_second())
+                })`,
+        replace: `                this.when_some(since, |this, since| {
+                    let elapsed = since.elapsed();
+                    let streamed: u64 = self
+                        .transcript
+                        .streaming_item()
+                        .and_then(|ix| self.transcript.items.get(ix))
+                        .map(|item| match item {
+                            Item::Assistant { blocks, .. } => blocks
+                                .iter()
+                                .map(|block| match block {
+                                    gentle_core::transcript::Block::Text(text)
+                                    | gentle_core::transcript::Block::Thinking(text) => {
+                                        text.chars().count() as u64
+                                    }
+                                    _ => 0,
+                                })
+                                .sum(),
+                            _ => 0,
+                        })
+                        .unwrap_or(0);
+                    let tokens = self
+                        .transcript
+                        .last_usage
+                        .as_ref()
+                        .map(|usage| usage.output)
+                        .unwrap_or(0)
+                        .max(streamed / 4);
+                    let rate = (tokens > 0 && elapsed.as_secs_f64() > 0.5)
+                        .then(|| tokens as f64 / elapsed.as_secs_f64());
+                    this.child(
+                        div()
+                            .font_family(ui::mono())
+                            .text_size(ui::code_rems(11.))
+                            .text_color(ui::muted())
+                            .child(clock(elapsed)),
+                    )
+                    .when_some(rate, |this, rate| {
+                        this.child(
+                            div()
+                                .font_family(ui::mono())
+                                .text_size(ui::code_rems(11.))
+                                .text_color(ui::muted())
+                                .child(format!("{rate:.1} tok/s")),
+                        )
+                    })
+                    .child(ui::each_second())
+                })`,
+      },
+    ],
+  },
+  {
+    file: "crates/pi-rpc/src/remote/relay.rs",
+    what: "Send the phone access proxy settings to the server",
+    edits: [
+      {
+        find: `pub fn web(enabled: Option<bool>) -> Value {
+    match enabled {
+        Some(enabled) => json!({"type": "web", "enabled": enabled}),
+        None => json!({"type": "web"}),
+    }
+}`,
+        replace: `pub fn web(enabled: Option<bool>) -> Value {
+    match enabled {
+        Some(enabled) => json!({"type": "web", "enabled": enabled}),
+        None => json!({"type": "web"}),
+    }
+}
+
+/// \`web\` with the reverse proxy's host settings alongside.
+pub fn web_proxy(enabled: Option<bool>, proxy: Value) -> Value {
+    let mut message = json!({"type": "web"});
+    if let Some(enabled) = enabled {
+        message["enabled"] = json!(enabled);
+    }
+    message["proxy"] = proxy;
+    message
+}`,
+      },
+    ],
+  },
+  {
+    file: "crates/server/src/web.rs",
+    what: "Admit a quick tunnel's public host on the secret path prefix",
+    edits: [
+      {
+        find: `    // With the proxy's header, a request without it is refused from every
+    // peer, this machine included: \`--web-local\` doesn't open it.
+    if let (Some(name), Some(owner)) = (&proxy.identity_header, &proxy.owner) {`,
+        replace: `    // A public host set without an identity header (a quick Cloudflare
+    // tunnel): the secret path prefix is the bearer token.
+    if proxy.identity_header.is_none()
+        && proxy.host.as_deref().is_some_and(|own| own == name.as_str())
+    {
+        return Ok(());
+    }
+    // With the proxy's header, a request without it is refused from every
+    // peer, this machine included: \`--web-local\` doesn't open it.
+    if let (Some(name), Some(owner)) = (&proxy.identity_header, &proxy.owner) {`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/remote/mod.rs",
+    what: "Run a Cloudflare Tunnel beside this machine's phone access",
+    edits: [
+      {
+        find: `pub fn init(cx: &mut App) {
+    load(
+        themes::store_path(),
+        data_dir::app().map(|dir| dir.join("remote")),
+        true,
+        cx,
+    );
+}`,
+        replace: `pub fn init(cx: &mut App) {
+    load(
+        themes::store_path(),
+        data_dir::app().map(|dir| dir.join("remote")),
+        true,
+        cx,
+    );
+    cloudflare::init(cx);
+}`,
+      },
+      {
+        find: `pub fn set_web(on: bool, cx: &mut App) {
+    let _ = machines::tell_this_machine(&wire::web(Some(on)), cx);
+}`,
+        replace: `pub fn set_web(on: bool, cx: &mut App) {
+    let _ = machines::tell_this_machine(&wire::web(Some(on)), cx);
+}
+
+/// Phone access behind the owner's own reverse proxy (Cloudflare Tunnel):
+/// the server admits requests naming \`proxy\`'s public host.
+pub fn set_web_proxy(enabled: Option<bool>, proxy: Value, cx: &mut App) {
+    let _ = machines::tell_this_machine(&wire::web_proxy(enabled, proxy), cx);
+}`,
+      },
+      {
+        find: `    if let Err(error) = machines::tell_this_machine(&wire::revoke(key), cx) {
+        cx.global_mut::<Remote>().devices_error = Some(error);
+    }
+    cx.refresh_windows();
+}`,
+        replace: `    if let Err(error) = machines::tell_this_machine(&wire::revoke(key), cx) {
+        cx.global_mut::<Remote>().devices_error = Some(error);
+    }
+    cx.refresh_windows();
+}
+
+/// Cloudflare Tunnel for phone access: the switch is saved in the app's
+/// settings and the tunnel starts with the app while it is on. A token and
+/// public hostname run a named tunnel on the owner's own domain; without
+/// them a free quick tunnel on a random trycloudflare.com address runs.
+pub mod cloudflare {
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Arc, Mutex};
+
+    use gpui_kit::{App, BorrowAppContext as _, Global, Task};
+    use serde_json::json;
+
+    use crate::shared::{data_dir, themes};
+
+    const KEY: &str = "cloudflareTunnel";
+
+    #[derive(Clone, Debug, Default)]
+    pub struct Settings {
+        pub enabled: bool,
+        pub hostname: String,
+        pub token: String,
+    }
+
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub enum Status {
+        #[default]
+        Off,
+        Missing,
+        Installing,
+        Starting,
+        Running(String),
+        Failed(String),
+    }
+
+    pub struct Cloudflare {
+        pub settings: Settings,
+        pub status: Status,
+        pub public_url: Option<String>,
+        store: Option<PathBuf>,
+        child: Arc<Mutex<Option<Child>>>,
+        task: Option<Task<()>>,
+    }
+    impl Global for Cloudflare {}
+
+    pub fn get(cx: &App) -> Option<&Cloudflare> {
+        cx.try_global::<Cloudflare>()
+    }
+
+    pub fn init(cx: &mut App) {
+        let store = themes::store_path();
+        let saved = store.as_deref().and_then(|path| themes::read_key(path, KEY));
+        let settings = Settings {
+            enabled: saved
+                .as_ref()
+                .and_then(|v| v["enabled"].as_bool())
+                .unwrap_or(false),
+            hostname: saved
+                .as_ref()
+                .and_then(|v| v["hostname"].as_str())
+                .unwrap_or_default()
+                .to_string(),
+            token: saved
+                .as_ref()
+                .and_then(|v| v["token"].as_str())
+                .unwrap_or_default()
+                .to_string(),
+        };
+        let enabled = settings.enabled;
+        cx.set_global(Cloudflare {
+            settings,
+            status: Status::Off,
+            public_url: None,
+            store,
+            child: Arc::new(Mutex::new(None)),
+            task: None,
+        });
+        if enabled {
+            start(cx);
+        }
+    }
+
+    fn set_status(status: Status, cx: &mut App) {
+        if cx.has_global::<Cloudflare>() {
+            cx.update_global::<Cloudflare, _>(|state, _| state.status = status);
+            cx.refresh_windows();
+        }
+    }
+
+    fn save(cx: &App) {
+        if let Some(state) = get(cx)
+            && let Some(path) = &state.store
+        {
+            let value = json!({
+                "enabled": state.settings.enabled,
+                "hostname": state.settings.hostname,
+                "token": state.settings.token,
+            });
+            if let Err(error) = themes::write_key(path, KEY, value) {
+                eprintln!("could not save the Cloudflare Tunnel setting: {error}");
+            }
+        }
+    }
+
+    pub fn set_enabled(on: bool, cx: &mut App) {
+        if !cx.has_global::<Cloudflare>() {
+            return;
+        }
+        cx.update_global::<Cloudflare, _>(|state, _| state.settings.enabled = on);
+        save(cx);
+        if on {
+            start(cx);
+        } else {
+            stop(cx);
+        }
+        cx.refresh_windows();
+    }
+
+    pub fn set_fields(hostname: String, token: String, cx: &mut App) {
+        if !cx.has_global::<Cloudflare>() {
+            return;
+        }
+        let changed = get(cx)
+            .is_some_and(|state| state.settings.hostname != hostname || state.settings.token != token);
+        if !changed {
+            return;
+        }
+        cx.update_global::<Cloudflare, _>(|state, _| {
+            state.settings.hostname = hostname;
+            state.settings.token = token;
+        });
+        save(cx);
+        if get(cx).is_some_and(|state| state.settings.enabled) {
+            stop_process(cx);
+            start(cx);
+        }
+        cx.refresh_windows();
+    }
+
+    fn binary() -> Option<PathBuf> {
+        let name = if cfg!(windows) { "cloudflared.exe" } else { "cloudflared" };
+        if let Some(dir) = data_dir::app() {
+            let path = dir.join("cloudflared").join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        pi_rpc::find_program("cloudflared")
+    }
+
+    pub fn install(cx: &mut App) {
+        if get(cx).is_none() || get(cx).is_some_and(|state| state.status == Status::Installing) {
+            return;
+        }
+        set_status(Status::Installing, cx);
+        let Some(dir) = data_dir::app().map(|dir| dir.join("cloudflared")) else {
+            set_status(Status::Failed("no data folder".into()), cx);
+            return;
+        };
+        let name = if cfg!(windows) { "cloudflared.exe" } else { "cloudflared" };
+        let url = if cfg!(windows) {
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+        } else if cfg!(target_os = "macos") {
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz"
+        } else {
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+        };
+        let path = dir.join(name);
+        let task = cx.spawn(async move |cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    let agent: ureq::Agent = crate::shared::http::config()
+                        .timeout_global(Some(std::time::Duration::from_secs(300)))
+                        .build()
+                        .into();
+                    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
+                    let bytes = response.body_mut().read_to_vec().map_err(|e| e.to_string())?;
+                    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt as _;
+                        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+            cx.update(|cx| match result {
+                Ok(()) => {
+                    set_status(Status::Off, cx);
+                    if get(cx).is_some_and(|state| state.settings.enabled) {
+                        start(cx);
+                    }
+                }
+                Err(error) => set_status(Status::Failed(error), cx),
+            });
+        });
+        cx.update_global::<Cloudflare, _>(|state, _| state.task = Some(task));
+    }
+
+    pub fn start(cx: &mut App) {
+        if !cx.has_global::<Cloudflare>() {
+            return;
+        }
+        stop_process(cx);
+        let Some(program) = binary() else {
+            set_status(Status::Missing, cx);
+            return;
+        };
+        let settings = get(cx).map(|state| state.settings.clone()).unwrap_or_default();
+        let port = crate::features::remote::get(cx)
+            .and_then(|remote| remote.web().map(|web| web.port))
+            .unwrap_or(47472);
+        let mut command = Command::new(&program);
+        if settings.token.trim().is_empty() {
+            command.args(["tunnel", "--url", &format!("http://127.0.0.1:{port}"), "--no-autoupdate"]);
+        } else {
+            command.args(["tunnel", "run", "--token", settings.token.trim()]);
+        }
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                set_status(Status::Failed(error.to_string()), cx);
+                return;
+            }
+        };
+        let stderr = child.stderr.take();
+        cx.update_global::<Cloudflare, _>(|state, _| {
+            *state.child.lock().unwrap() = Some(child);
+            state.status = Status::Starting;
+            state.public_url = None;
+        });
+        cx.refresh_windows();
+        if !settings.token.trim().is_empty() && !settings.hostname.trim().is_empty() {
+            on_host(settings.hostname.trim().to_ascii_lowercase(), cx);
+            return;
+        }
+        let (tx, rx) = async_channel::unbounded::<String>();
+        if let Some(stderr) = stderr {
+            std::thread::spawn(move || {
+                use std::io::{BufRead as _, BufReader};
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    let _ = tx.send_blocking(line);
+                }
+            });
+        }
+        let task = cx.spawn(async move |cx| {
+            while let Ok(line) = rx.recv().await {
+                if let Some(host) = cloudflare_host(&line) {
+                    cx.update(|cx| on_host(host, cx));
+                    break;
+                }
+            }
+        });
+        cx.update_global::<Cloudflare, _>(|state, _| state.task = Some(task));
+    }
+
+    fn cloudflare_host(line: &str) -> Option<String> {
+        for word in line.split_whitespace() {
+            if let Some(rest) = word.strip_prefix("https://") {
+                let host = rest
+                    .trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-');
+                if host.ends_with(".trycloudflare.com") {
+                    return Some(host.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    fn on_host(host: String, cx: &mut App) {
+        let prefix = crate::features::remote::get(cx)
+            .and_then(|remote| remote.web().map(|web| web.prefix.clone()))
+            .unwrap_or_default();
+        let url = if prefix.is_empty() {
+            format!("https://{host}/")
+        } else {
+            format!("https://{host}/{prefix}/")
+        };
+        cx.update_global::<Cloudflare, _>(|state, _| {
+            state.status = Status::Running(host.clone());
+            state.public_url = Some(url);
+        });
+        crate::features::remote::set_web_proxy(
+            Some(true),
+            json!({"identityHeader": null, "owner": null, "host": host}),
+            cx,
+        );
+        cx.refresh_windows();
+    }
+
+    pub fn stop(cx: &mut App) {
+        if !cx.has_global::<Cloudflare>() {
+            return;
+        }
+        stop_process(cx);
+        cx.update_global::<Cloudflare, _>(|state, _| {
+            state.status = Status::Off;
+            state.public_url = None;
+        });
+        crate::features::remote::set_web_proxy(
+            Some(false),
+            json!({"identityHeader": null, "owner": null, "host": null}),
+            cx,
+        );
+        cx.refresh_windows();
+    }
+
+    fn stop_process(cx: &mut App) {
+        if !cx.has_global::<Cloudflare>() {
+            return;
+        }
+        cx.update_global::<Cloudflare, _>(|state, _| {
+            state.task = None;
+            if let Some(mut child) = state.child.lock().unwrap().take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        });
+    }
+}`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/settings/remote.rs",
+    what: "Show a Cloudflare Tunnel card on the Remote access page",
+    edits: [
+      {
+        find: `    /// ntfy's URL as the server last said it: a new one fills \`ntfy_url\`.
+    seen_ntfy_url: Option<String>,
+    _inputs: Vec<Subscription>,`,
+        replace: `    /// ntfy's URL as the server last said it: a new one fills \`ntfy_url\`.
+    seen_ntfy_url: Option<String>,
+    /// Cloudflare Tunnel's own public hostname and tunnel token, as typed.
+    cloudflare_hostname: Entity<InputState>,
+    cloudflare_token: Entity<InputState>,
+    _inputs: Vec<Subscription>,`,
+      },
+      {
+        find: `        for input in [&ntfy_url, &ntfy_token] {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        this.apply_ntfy(false, window, cx);
+                    }
+                },
+            ));
+        }`,
+        replace: `        for input in [&ntfy_url, &ntfy_token] {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        this.apply_ntfy(false, window, cx);
+                    }
+                },
+            ));
+        }
+        let cloudflare = remote::cloudflare::get(cx)
+            .map(|state| state.settings.clone())
+            .unwrap_or_default();
+        let cloudflare_hostname = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder(language::text(
+                cx,
+                "settings.remote.cloudflare.hostname_placeholder",
+            ));
+            state.set_value(cloudflare.hostname.clone(), window, cx);
+            state
+        });
+        let cloudflare_token = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).masked(true).placeholder(language::text(
+                cx,
+                "settings.remote.cloudflare.token_placeholder",
+            ));
+            state.set_value(cloudflare.token.clone(), window, cx);
+            state
+        });
+        for input in [&cloudflare_hostname, &cloudflare_token] {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |this, _, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        let hostname = this
+                            .remote
+                            .cloudflare_hostname
+                            .read(cx)
+                            .value()
+                            .trim()
+                            .to_string();
+                        let token = this
+                            .remote
+                            .cloudflare_token
+                            .read(cx)
+                            .value()
+                            .trim()
+                            .to_string();
+                        remote::cloudflare::set_fields(hostname, token, cx);
+                    }
+                },
+            ));
+        }
+        subscriptions.push(cx.observe_global_in::<remote::cloudflare::Cloudflare>(
+            window,
+            |_, _, cx| cx.notify(),
+        ));`,
+      },
+      {
+        find: `            ntfy_url,
+            ntfy_token,
+            ntfy_refused: None,
+            seen_ntfy_url: None,
+            phone_checks: PhoneChecks::default(),`,
+        replace: `            ntfy_url,
+            ntfy_token,
+            ntfy_refused: None,
+            seen_ntfy_url: None,
+            cloudflare_hostname,
+            cloudflare_token,
+            phone_checks: PhoneChecks::default(),`,
+      },
+      {
+        find: `    /// A field over the page's width (in a row of its own, an input
+    /// shrinks to nothing), its refusal under it.
+    fn remote_field(&self, which: Field, cx: &App) -> Div {`,
+        replace: `    /// Cloudflare Tunnel: the switch, how it stands, a one-click install
+    /// of cloudflared when it is missing, the own-domain fields and, while
+    /// the tunnel runs, the public link as a QR for the phone.
+    pub(super) fn remote_cloudflare_section(&self, cx: &mut Context<Self>) -> Div {
+        let Some(state) = remote::cloudflare::get(cx) else {
+            return section(
+                IconName::Cloud,
+                language::text(cx, "settings.remote.cloudflare.section"),
+            );
+        };
+        let enabled = state.settings.enabled;
+        let status = state.status.clone();
+        let public_url = state.public_url.clone();
+        let switch = cx.listener(|_, index: &usize, _, cx| {
+            remote::cloudflare::set_enabled(*index == 1, cx);
+            cx.notify();
+        });
+        let section = section(
+            IconName::Cloud,
+            language::text(cx, "settings.remote.cloudflare.section"),
+        )
+        .child(control(
+            language::text(cx, "settings.remote.cloudflare.switch"),
+            false,
+            ui::segmented(
+                "remote-cloudflare",
+                &[
+                    language::text(cx, "settings.toggle.off"),
+                    language::text(cx, "settings.toggle.on"),
+                ],
+                Some(usize::from(enabled)),
+                switch,
+            ),
+        ));
+        let section = match &status {
+            remote::cloudflare::Status::Off => section,
+            remote::cloudflare::Status::Missing => section.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(ui::muted())
+                            .child(language::text(cx, "settings.remote.cloudflare.missing")),
+                    )
+                    .child(
+                        Button::new("remote-cloudflare-install")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::ArrowDown))
+                            .label(language::text(cx, "settings.remote.cloudflare.install"))
+                            .on_click(|_, _, cx| remote::cloudflare::install(cx)),
+                    ),
+            ),
+            remote::cloudflare::Status::Installing => section.child(status_line(
+                IconName::ArrowDown,
+                ui::muted(),
+                language::text(cx, "settings.remote.cloudflare.installing"),
+            )),
+            remote::cloudflare::Status::Starting => section.child(status_line(
+                IconName::Cloud,
+                ui::muted(),
+                language::text(cx, "settings.remote.cloudflare.starting"),
+            )),
+            remote::cloudflare::Status::Running(url) => section.child(status_line(
+                IconName::CircleCheck,
+                ui::success(),
+                language::text(cx, "settings.remote.cloudflare.running").replace("{}", url),
+            )),
+            remote::cloudflare::Status::Failed(error) => section.child(error_notice(
+                language::text(cx, "settings.remote.cloudflare.failed").replace("{}", error),
+            )),
+        };
+        let section = section
+            .child(stacked(
+                language::text(cx, "settings.remote.cloudflare.hostname"),
+                None,
+                field(
+                    Input::new(&self.remote.cloudflare_hostname)
+                        .appearance(false)
+                        .small(),
+                    false,
+                ),
+            ))
+            .child(stacked(
+                language::text(cx, "settings.remote.cloudflare.token"),
+                None,
+                field(
+                    Input::new(&self.remote.cloudflare_token)
+                        .appearance(false)
+                        .small(),
+                    false,
+                ),
+            ));
+        let section = match public_url {
+            Some(url) => {
+                let copied = language::text(cx, "session.view.copied");
+                let link = url.clone();
+                section.child(
+                    h_flex()
+                        .gap_4()
+                        .flex_wrap()
+                        .items_start()
+                        .children(
+                            qr::Qr::new(&url)
+                                .map(|code| qr::view(std::rc::Rc::new(code), rems(184. / 16.))),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(rems(200. / 16.))
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(ui::muted())
+                                        .child(language::text(
+                                            cx,
+                                            "settings.remote.cloudflare.qr_hint",
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .p_2()
+                                        .rounded_md()
+                                        .bg(ui::well())
+                                        .text_size(ui::code_rems(12.))
+                                        .font_family(ui::mono())
+                                        .text_color(ui::fg())
+                                        .child(url),
+                                )
+                                .child(
+                                    h_flex().child(
+                                        Button::new("remote-cloudflare-copy")
+                                            .ghost()
+                                            .small()
+                                            .icon(Icon::new(IconName::Copy))
+                                            .label(language::text(
+                                                cx,
+                                                "settings.remote.cloudflare.copy",
+                                            ))
+                                            .on_click(move |_, window, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    link.clone(),
+                                                ));
+                                                window.push_notification(
+                                                    Notification::success(copied.clone()),
+                                                    cx,
+                                                );
+                                            }),
+                                    ),
+                                ),
+                        ),
+                )
+            }
+            None => section,
+        };
+        section.child(
+            div()
+                .pt_2()
+                .text_xs()
+                .text_color(ui::faint())
+                .child(language::text(cx, "settings.remote.cloudflare.hint")),
+        )
+    }
+
+    /// A field over the page's width (in a row of its own, an input
+    /// shrinks to nothing), its refusal under it.
+    fn remote_field(&self, which: Field, cx: &App) -> Div {`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/settings/pages/remote_access.rs",
+    what: "Place the Cloudflare Tunnel card under this machine's host card",
+    edits: [
+      {
+        find: `        .child(view.remote_host_section(cx))
+        .child(view.remote_pairing_section(cx))`,
+        replace: `        .child(view.remote_host_section(cx))
+        .child(view.remote_cloudflare_section(cx))
+        .child(view.remote_pairing_section(cx))`,
+      },
+    ],
+  },
+  {
+    file: "crates/core/locales/en.json",
+    what: "Strings for the Cloudflare Tunnel card",
+    edits: [
+      {
+        find: `  "settings.remote.tailnet.not_listening": "Not listening on the tailnet: {}",
+  "settings.remote.web.switch": "Phone access",`,
+        replace: `  "settings.remote.tailnet.not_listening": "Not listening on the tailnet: {}",
+  "settings.remote.cloudflare.section": "Cloudflare Tunnel",
+  "settings.remote.cloudflare.switch": "Tunnel",
+  "settings.remote.cloudflare.hostname": "Public hostname",
+  "settings.remote.cloudflare.hostname_placeholder": "shell.example.com",
+  "settings.remote.cloudflare.token": "Tunnel token",
+  "settings.remote.cloudflare.token_placeholder": "Paste the tunnel token",
+  "settings.remote.cloudflare.install": "Install cloudflared",
+  "settings.remote.cloudflare.missing": "cloudflared is not installed.",
+  "settings.remote.cloudflare.installing": "Installing cloudflared…",
+  "settings.remote.cloudflare.starting": "Starting the tunnel…",
+  "settings.remote.cloudflare.running": "Listening at {}",
+  "settings.remote.cloudflare.failed": "The tunnel could not start: {}",
+  "settings.remote.cloudflare.qr_hint": "Scan on the phone to open Gentle Shell's web client.",
+  "settings.remote.cloudflare.copy": "Copy link",
+  "settings.remote.cloudflare.hint": "With a token and public hostname a named tunnel uses your own domain; without them a free random trycloudflare.com address is used. The tunnel starts with the app while it is on.",
+  "settings.remote.web.switch": "Phone access",`,
+      },
+    ],
+  },
+
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.
