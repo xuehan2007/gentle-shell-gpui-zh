@@ -1807,6 +1807,514 @@ pub mod cloudflare {
     ],
   },
 
+  {
+    file: "crates/core/src/transcript.rs",
+    what: "Measure the streaming token rate over the last few seconds, not the whole turn",
+    edits: [
+      {
+        find: `use std::collections::HashMap;
+use std::time::Instant;`,
+        replace: `use std::collections::HashMap;
+use std::time::{Duration, Instant};`,
+      },
+      {
+        find: `    /// When the answer being streamed started.
+    stream_started: Option<Instant>,`,
+        replace: `    /// When the answer being streamed started.
+    stream_started: Option<Instant>,
+    /// Recent (time, output tokens) samples of the answer being streamed.
+    stream_samples: Vec<(Instant, u64)>,`,
+      },
+      {
+        find: `            answer_stats: HashMap::new(),
+            stream_started: None,`,
+        replace: `            answer_stats: HashMap::new(),
+            stream_started: None,
+            stream_samples: Vec::new(),`,
+      },
+      {
+        find: `    /// How answer \`ix\` performed once it finished.
+    pub fn answer_stats(&self, ix: usize) -> Option<AnswerStats> {
+        self.answer_stats.get(&ix).copied()
+    }`,
+        replace: `    /// How answer \`ix\` performed once it finished.
+    pub fn answer_stats(&self, ix: usize) -> Option<AnswerStats> {
+        self.answer_stats.get(&ix).copied()
+    }
+
+    /// Output speed over the last few seconds of the streaming answer.
+    pub fn live_tok_per_sec(&self) -> Option<f64> {
+        self.streaming?;
+        let (last_at, last_tokens) = *self.stream_samples.last()?;
+        if last_at.elapsed() > Duration::from_secs(3) {
+            return None;
+        }
+        let (base_at, base_tokens) = self
+            .stream_samples
+            .iter()
+            .find(|(at, _)| last_at.duration_since(*at) <= Duration::from_secs(3))
+            .copied()
+            .unwrap_or((last_at, 0));
+        let secs = last_at.duration_since(base_at).as_secs_f64();
+        if secs < 0.2 {
+            return None;
+        }
+        Some(last_tokens.saturating_sub(base_tokens) as f64 / secs)
+    }`,
+      },
+      {
+        find: `                if let Some(usage) = parse_usage(&event["usage"]).filter(|u| u.output > 0) {
+                    self.last_usage = Some(usage);
+                }
+                self.message_update(&event["assistantMessageEvent"]);
+            }`,
+        replace: `                let usage = parse_usage(&event["usage"]).filter(|u| u.output > 0);
+                if let Some(usage) = usage {
+                    self.last_usage = Some(usage);
+                }
+                self.message_update(&event["assistantMessageEvent"]);
+                self.record_stream_sample(usage.map(|u| u.output));
+            }`,
+      },
+      {
+        find: `        self.answer_stats = history.answer_stats;
+        self.answer_stats.extend(moved_stats);
+        self.stream_started = None;`,
+        replace: `        self.answer_stats = history.answer_stats;
+        self.answer_stats.extend(moved_stats);
+        self.stream_started = None;
+        self.stream_samples.clear();`,
+      },
+      {
+        find: `        self.user_times.clear();
+        self.answer_stats.clear();
+        self.stream_started = None;`,
+        replace: `        self.user_times.clear();
+        self.answer_stats.clear();
+        self.stream_started = None;
+        self.stream_samples.clear();`,
+      },
+      {
+        find: `                self.streaming = Some(self.items.len() - 1);
+                self.stream_started = Some(Instant::now());`,
+        replace: `                self.streaming = Some(self.items.len() - 1);
+                self.stream_started = Some(Instant::now());
+                self.stream_samples.clear();`,
+      },
+      {
+        find: `        if let Some(usage) = parse_usage(&message["usage"]) {
+            self.last_usage = Some(usage);
+        }
+        if let Some(started) = self.stream_started.take() {`,
+        replace: `        if let Some(usage) = parse_usage(&message["usage"]) {
+            self.last_usage = Some(usage);
+        }
+        self.stream_samples.clear();
+        if let Some(started) = self.stream_started.take() {`,
+      },
+      {
+        find: `    fn close_stream(&mut self) {
+        self.stream_started = None;`,
+        replace: `    fn close_stream(&mut self) {
+        self.stream_started = None;
+        self.stream_samples.clear();`,
+      },
+      {
+        find: `    fn push_custom(&mut self, message: &Value) {`,
+        replace: `    fn record_stream_sample(&mut self, usage_output: Option<u64>) {
+        let Some(ix) = self.streaming else {
+            return;
+        };
+        let chars: usize = match self.items.get(ix) {
+            Some(Item::Assistant { blocks, .. }) => blocks
+                .iter()
+                .map(|block| match block {
+                    Block::Text(text) | Block::Thinking(text) => text.chars().count(),
+                    Block::ToolCall => 0,
+                })
+                .sum(),
+            _ => 0,
+        };
+        let tokens = usage_output.unwrap_or((chars / 4) as u64);
+        let now = Instant::now();
+        self.stream_samples.push((now, tokens));
+        while self.stream_samples.len() > 64
+            && self.stream_samples[0].0.elapsed() > Duration::from_secs(8)
+        {
+            self.stream_samples.remove(0);
+        }
+    }
+
+    fn push_custom(&mut self, message: &Value) {`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view/activity.rs",
+    what: "Show the live token rate with a separator, only while the answer streams",
+    edits: [
+      {
+        find: `                this.when_some(since, |this, since| {
+                    let elapsed = since.elapsed();
+                    let streamed: u64 = self
+                        .transcript
+                        .streaming_item()
+                        .and_then(|ix| self.transcript.items.get(ix))
+                        .map(|item| match item {
+                            Item::Assistant { blocks, .. } => blocks
+                                .iter()
+                                .map(|block| match block {
+                                    gentle_core::transcript::Block::Text(text)
+                                    | gentle_core::transcript::Block::Thinking(text) => {
+                                        text.chars().count() as u64
+                                    }
+                                    _ => 0,
+                                })
+                                .sum(),
+                            _ => 0,
+                        })
+                        .unwrap_or(0);
+                    let tokens = self
+                        .transcript
+                        .last_usage
+                        .as_ref()
+                        .map(|usage| usage.output)
+                        .unwrap_or(0)
+                        .max(streamed / 4);
+                    let rate = (tokens > 0 && elapsed.as_secs_f64() > 0.5)
+                        .then(|| tokens as f64 / elapsed.as_secs_f64());
+                    this.child(
+                        div()
+                            .font_family(ui::mono())
+                            .text_size(ui::code_rems(11.))
+                            .text_color(ui::muted())
+                            .child(clock(elapsed)),
+                    )
+                    .when_some(rate, |this, rate| {
+                        this.child(
+                            div()
+                                .font_family(ui::mono())
+                                .text_size(ui::code_rems(11.))
+                                .text_color(ui::muted())
+                                .child(format!("{rate:.1} tok/s")),
+                        )
+                    })
+                    .child(ui::each_second())
+                })`,
+        replace: `                this.when_some(since, |this, since| {
+                    let elapsed = since.elapsed();
+                    let rate = self.transcript.live_tok_per_sec();
+                    this.child(
+                        div()
+                            .font_family(ui::mono())
+                            .text_size(ui::code_rems(11.))
+                            .text_color(ui::muted())
+                            .child(clock(elapsed)),
+                    )
+                    .when_some(rate, |this, rate| {
+                        this.child(div().h(rems(10. / 16.)).w(px(1.)).bg(ui::border_strong()))
+                            .child(
+                                div()
+                                    .font_family(ui::mono())
+                                    .text_size(ui::code_rems(11.))
+                                    .text_color(ui::muted())
+                                    .child(format!("{rate:.1} tok/s")),
+                            )
+                    })
+                    .child(ui::each_second())
+                })`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view.rs",
+    what: "Show answer stats only under the final answer, and preview clicked pictures",
+    edits: [
+      {
+        find: `                if let Some(stats) = self.transcript.answer_stats(ix) {`,
+        replace: `                if has_text && let Some(stats) = self.transcript.answer_stats(ix) {`,
+      },
+      {
+        find: `                let bubble =
+                    user_bubble(ix, shown, images, open, toggle, skill, &self.bubble_images);`,
+        replace: `                let view = cx.entity();
+                let bubble = user_bubble_with(
+                    ix,
+                    shown,
+                    images,
+                    open,
+                    toggle,
+                    skill,
+                    &self.bubble_images,
+                    move |image, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.image_preview = Some(image);
+                            cx.notify();
+                        });
+                    },
+                );`,
+      },
+      {
+        find: `                let bubble = user_bubble(
+                    base,
+                    shown,
+                    pending.images.iter().cloned().map(Some).collect(),
+                    open,
+                    toggle,
+                    skill,
+                    &self.bubble_images,
+                );`,
+        replace: `                let view = cx.entity();
+                let bubble = user_bubble_with(
+                    base,
+                    shown,
+                    pending.images.iter().cloned().map(Some).collect(),
+                    open,
+                    toggle,
+                    skill,
+                    &self.bubble_images,
+                    move |image, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.image_preview = Some(image);
+                            cx.notify();
+                        });
+                    },
+                );`,
+      },
+      {
+        find: `fn user_bubble(
+    ix: usize,
+    shown: &BubbleText,
+    images: Vec<Option<Arc<Image>>>,
+    open: bool,
+    toggle: Option<Stateful<Div>>,
+    skill: Option<(bool, Stateful<Div>)>,
+    embedded: &Arc<crate::features::files::EmbeddedImages>,
+) -> Div {`,
+        replace: `fn user_bubble(
+    ix: usize,
+    shown: &BubbleText,
+    images: Vec<Option<Arc<Image>>>,
+    open: bool,
+    toggle: Option<Stateful<Div>>,
+    skill: Option<(bool, Stateful<Div>)>,
+    embedded: &Arc<crate::features::files::EmbeddedImages>,
+) -> Div {
+    user_bubble_with(ix, shown, images, open, toggle, skill, embedded, |_, _, _| {})
+}
+
+fn user_bubble_with(
+    ix: usize,
+    shown: &BubbleText,
+    images: Vec<Option<Arc<Image>>>,
+    open: bool,
+    toggle: Option<Stateful<Div>>,
+    skill: Option<(bool, Stateful<Div>)>,
+    embedded: &Arc<crate::features::files::EmbeddedImages>,
+    on_image: impl Fn(Arc<Image>, &mut Window, &mut App) + Clone + 'static,
+) -> Div {`,
+      },
+      {
+        find: `                        .children(images.into_iter().enumerate().map(|(n, image)| {
+                            image_tile(image, rems(160. / 16.), rems(120. / 16.))
+                                .debug_selector(move || format!("user-image-{ix}-{n}"))
+                                .child(number_badge(n + 1))
+                        }))`,
+        replace: `                        .children(images.into_iter().enumerate().map(|(n, image)| {
+                            let tile = image_tile(image.clone(), rems(160. / 16.), rems(120. / 16.))
+                                .debug_selector(move || format!("user-image-{ix}-{n}"))
+                                .child(number_badge(n + 1));
+                            match image {
+                                Some(shown) => {
+                                    let on_image = on_image.clone();
+                                    tile.id(("user-image-preview", ix * 16 + n))
+                                        .cursor_pointer()
+                                        .on_click(move |_, window, cx| {
+                                            on_image(shown.clone(), window, cx)
+                                        })
+                                        .into_any_element()
+                                }
+                                None => tile.into_any_element(),
+                            }
+                        }))`,
+      },
+      {
+        find: `                            match self.image_cache.get(image) {
+                                Some(image) => div()
+                                    .w_full()
+                                    .rounded_lg()
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(ui::border_strong())
+                                    .child(
+                                        img(image)
+                                            .w_full()
+                                            .max_h(rems(360. / 16.))
+                                            .object_fit(ObjectFit::Contain),
+                                    ),
+                                None => image_tile(None, rems(160. / 16.), rems(100. / 16.)),
+                            }`,
+        replace: `                            match self.image_cache.get(image) {
+                                Some(image) => {
+                                    let shown = image.clone();
+                                    div().w_full().child(
+                                        div()
+                                            .id(("tool-image-preview", ix))
+                                            .w_full()
+                                            .rounded_lg()
+                                            .overflow_hidden()
+                                            .border_1()
+                                            .border_color(ui::border_strong())
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.image_preview = Some(shown.clone());
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                img(image)
+                                                    .w_full()
+                                                    .max_h(rems(360. / 16.))
+                                                    .object_fit(ObjectFit::Contain),
+                                            ),
+                                    )
+                                }
+                                None => image_tile(None, rems(160. / 16.), rems(100. / 16.)),
+                            }`,
+      },
+      {
+        find: `            .children(self.render_link_menu())
+    }
+}`,
+        replace: `            .children(self.render_link_menu())
+            .children(self.render_image_preview(cx))
+    }
+}`,
+      },
+      {
+        find: `    /// "Press ⌃C again to close" in the conversation's corner, above the
+    /// composer, while a second Ctrl+C would close the pane; "Press Esc again
+    /// to stop" there while a second Esc would stop the turn.
+    fn render_close_hint(&self, cx: &App) -> Option<AnyElement> {`,
+        replace: `    /// A picture the user clicked: shown whole over the tab until clicked
+    /// again or Esc.
+    fn render_image_preview(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let image = self.image_preview.clone()?;
+        Some(
+            div()
+                .id("image-preview")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(ui::popover_bg().opacity(0.94))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.image_preview = None;
+                    cx.notify();
+                }))
+                .child(
+                    img(image)
+                        .max_w(rems(1400. / 16.))
+                        .max_h(rems(900. / 16.))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// "Press ⌃C again to close" in the conversation's corner, above the
+    /// composer, while a second Ctrl+C would close the pane; "Press Esc again
+    /// to stop" there while a second Esc would stop the turn.
+    fn render_close_hint(&self, cx: &App) -> Option<AnyElement> {`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view/composer.rs",
+    what: "Open an attached image preview when its thumbnail is clicked",
+    edits: [
+      {
+        find: `                image_tile(
+                    Some(attachment.image.clone()),
+                    rems(64. / 16.),
+                    rems(64. / 16.),
+                )
+                .debug_selector(move || format!("composer-image-{ix}"))
+                .child(number_badge(ix + 1))`,
+        replace: `                image_tile(
+                    Some(attachment.image.clone()),
+                    rems(64. / 16.),
+                    rems(64. / 16.),
+                )
+                .debug_selector(move || format!("composer-image-{ix}"))
+                .id(("composer-image-preview", ix))
+                .cursor_pointer()
+                .on_click({
+                    let image = attachment.image.clone();
+                    cx.listener(move |this, _, _, cx| {
+                        this.image_preview = Some(image.clone());
+                        cx.notify();
+                    })
+                })
+                .child(number_badge(ix + 1))`,
+      },
+      {
+        find: `        .on_click(on_click)
+        .child(Icon::new(IconName::X).xsmall().text_color(ui::fg()))`,
+        replace: `        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            on_click(event, window, cx);
+        })
+        .child(Icon::new(IconName::X).xsmall().text_color(ui::fg()))`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view/dialogs.rs",
+    what: "Close the picture preview with Esc",
+    edits: [
+      {
+        find: `        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        let m = &event.keystroke.modifiers;`,
+        replace: `        if event.keystroke.key == "escape" && self.image_preview.is_some() {
+            self.image_preview = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        let m = &event.keystroke.modifiers;`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/mod.rs",
+    what: "Hold the picture opened for preview on the session tab",
+    edits: [
+      {
+        find: `    /// The conversation's Mermaid diagrams, drawn by the diagram renderer.
+    diagrams: std::sync::Arc<crate::features::files::MermaidDiagrams>,`,
+        replace: `    /// The conversation's Mermaid diagrams, drawn by the diagram renderer.
+    diagrams: std::sync::Arc<crate::features::files::MermaidDiagrams>,
+    /// A picture opened for a full view over the tab.
+    image_preview: Option<std::sync::Arc<gpui_kit::Image>>,`,
+      },
+      {
+        find: `            diagrams: Default::default(),
+            bubble_images: Default::default(),`,
+        replace: `            diagrams: Default::default(),
+            image_preview: None,
+            bubble_images: Default::default(),`,
+      },
+    ],
+  },
+
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.
