@@ -65,6 +65,7 @@
   "settings.updates.backend.checking_updates": "正在检查更新…",
   "settings.updates.app.section": "应用",
   "settings.updates.app.version": "版本",
+  "settings.updates.app.upstream": "上游最新版",
   "settings.updates.app.development_build": "开发版本",
   "settings.updates.app.dev_checks_off": "开发版本：自动更新检查已关闭。",
   "settings.updates.app.checking": "正在向 GitHub 查询更新的版本…",

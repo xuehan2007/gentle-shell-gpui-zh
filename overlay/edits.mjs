@@ -174,6 +174,402 @@ export const EDITS = [
       },
     ],
   },
+  {
+    file: "crates/app/src/main.rs",
+    what: "The Go backend extension provides the host tools; no TypeScript extensions are passed",
+    edits: [
+      {
+        find: `    // The generative UI extension (\`gentle_ui\` tool) every agent loads, the
+    // \`browser\` and \`screen\` tools, and the canvas tools (active only in an
+    // agent opened beside a canvas).
+    pi_rpc::set_extensions(
+        features::genui::install()
+            .into_iter()
+            .chain(features::browser::install_extension())
+            .chain(features::screen::install_extension())
+            .chain(features::canvas::install_extension())
+            .collect(),
+    );`,
+        replace: `    // The Go backend extension (gentle-desktop-go) provides the generative UI,
+    // browser, screen and canvas tools; the app passes no TypeScript host
+    // extensions to the agent.
+    pi_rpc::set_extensions(Vec::new());`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view/model_picker.rs",
+    what: "Star models in the picker, saved in settings.json (favoriteModels)",
+    edits: [
+      {
+        find: `use gentle_core::transcript::format_tokens;
+
+impl SessionView {`,
+        replace: `use gentle_core::transcript::format_tokens;
+
+/// The models starred in the picker (\`provider/id\`), from the app's settings.json.
+fn favorite_models() -> Vec<String> {
+    crate::shared::themes::store_path()
+        .and_then(|path| crate::shared::themes::read_key(&path, "favoriteModels"))
+        .and_then(|value| value.as_array().cloned())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn model_key(model: &ModelInfo) -> String {
+    format!("{}/{}", model.provider, model.id)
+}
+
+fn toggle_favorite_model(model: &ModelInfo) -> bool {
+    let key = model_key(model);
+    let mut favorites = favorite_models();
+    let added = if let Some(at) = favorites.iter().position(|item| item == &key) {
+        favorites.remove(at);
+        false
+    } else {
+        favorites.push(key);
+        true
+    };
+    if let Some(path) = crate::shared::themes::store_path() {
+        let _ = crate::shared::themes::write_key(
+            &path,
+            "favoriteModels",
+            serde_json::json!(favorites),
+        );
+    }
+    added
+}
+
+impl SessionView {`,
+      },
+      {
+        find: `    fn filtered_models(&self, cx: &App) -> Vec<ModelInfo> {
+        let query = self.model_search.read(cx).value().trim().to_lowercase();
+        // One header per provider: the current and default models lead
+        // with their provider's whole group instead of splitting it. Grouped
+        // before the search, so the providers keep that order in any search.
+        gentle_core::profiles::group_by_provider(self.ordered_models(), |m| m.provider.clone())
+            .into_iter()
+            .filter(|m| {
+                query.is_empty()
+                    || m.name.to_lowercase().contains(&query)
+                    || m.id.to_lowercase().contains(&query)
+                    || m.provider.to_lowercase().contains(&query)
+            })
+            .collect()
+    }`,
+        replace: `    fn filtered_models(&self, cx: &App) -> Vec<ModelInfo> {
+        let query = self.model_search.read(cx).value().trim().to_lowercase();
+        let favorites = favorite_models();
+        // One header per provider: the current and default models lead
+        // with their provider's whole group instead of splitting it. Grouped
+        // before the search, so the providers keep that order in any search.
+        // Favorites lead the list, keeping their order among themselves.
+        let mut models: Vec<ModelInfo> =
+            gentle_core::profiles::group_by_provider(self.ordered_models(), |m| m.provider.clone())
+                .into_iter()
+                .filter(|m| {
+                    query.is_empty()
+                        || m.name.to_lowercase().contains(&query)
+                        || m.id.to_lowercase().contains(&query)
+                        || m.provider.to_lowercase().contains(&query)
+                })
+                .collect();
+        models.sort_by_key(|m| !favorites.contains(&model_key(m)));
+        models
+    }`,
+      },
+      {
+        find: `                let mut provider = "";
+                for (i, model) in models.iter().enumerate() {
+                    if model.provider != provider {
+                        provider = &model.provider;
+                        list = list.child(
+                            h_flex()
+                                .gap_1p5()
+                                .px_2()
+                                .pt_2()
+                                .pb_1()
+                                .child(
+                                    div()
+                                        .size(rems(6. / 16.))
+                                        .rounded_full()
+                                        .bg(ui::provider_color(provider)),
+                                )
+                                .child(ui::section_label(provider.to_string())),
+                        );
+                    }
+                    let is_current = current.as_ref() == Some(model);
+                    let pick = model.clone();
+                    let weak = weak.clone();`,
+        replace: `                let favorites = favorite_models();
+                let mut provider = "";
+                let mut favorites_header = false;
+                for (i, model) in models.iter().enumerate() {
+                    let key = model_key(model);
+                    let is_favorite = favorites.contains(&key);
+                    if is_favorite {
+                        if !favorites_header {
+                            favorites_header = true;
+                            provider = "";
+                            list = list.child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .px_2()
+                                    .pt_2()
+                                    .pb_1()
+                                    .child(Icon::new(IconName::Star).xsmall().text_color(ui::accent()))
+                                    .child(ui::section_label(language::text(
+                                        cx,
+                                        "session.picker.favorites",
+                                    ))),
+                            );
+                        }
+                    } else if model.provider != provider {
+                        provider = &model.provider;
+                        list = list.child(
+                            h_flex()
+                                .gap_1p5()
+                                .px_2()
+                                .pt_2()
+                                .pb_1()
+                                .child(
+                                    div()
+                                        .size(rems(6. / 16.))
+                                        .rounded_full()
+                                        .bg(ui::provider_color(provider)),
+                                )
+                                .child(ui::section_label(provider.to_string())),
+                        );
+                    }
+                    let is_current = current.as_ref() == Some(model);
+                    let pick = model.clone();
+                    let weak = weak.clone();
+                    let favorite = model.clone();
+                    let favorite_weak = weak.clone();
+                    let favorite_icon = if is_favorite { ui::accent() } else { ui::faint() };`,
+      },
+      {
+        find: `                            .when(is_current, |this| {
+                                this.child(
+                                    Icon::new(IconName::Check).xsmall().text_color(ui::accent()),
+                                )
+                            })
+                            .on_click(move |_, window, cx| {`,
+        replace: `                            .child(
+                                div()
+                                    .id(("model-favorite", i))
+                                    .cursor_pointer()
+                                    .tooltip({
+                                        let key = if is_favorite {
+                                            "session.picker.favorite_remove"
+                                        } else {
+                                            "session.picker.favorite_add"
+                                        };
+                                        move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(
+                                                language::text(cx, key),
+                                            )
+                                            .build(window, cx)
+                                        }
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        toggle_favorite_model(&favorite);
+                                        let _ = favorite_weak.update(cx, |_, cx| cx.notify());
+                                    })
+                                    .child(
+                                        Icon::new(IconName::Star)
+                                            .xsmall()
+                                            .text_color(favorite_icon),
+                                    ),
+                            )
+                            .when(is_current, |this| {
+                                this.child(
+                                    Icon::new(IconName::Check).xsmall().text_color(ui::accent()),
+                                )
+                            })
+                            .on_click(move |_, window, cx| {`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/app_update/network.rs",
+    what: "Fetch the upstream project's latest release for the Updates screen",
+    edits: [
+      {
+        find: `pub(super) fn fetch_release(words: &Words) -> Result<Release, Problem> {
+    fetch_release_at(&format!("{RELEASES_API}/latest"), words)
+}`,
+        replace: `const UPSTREAM_RELEASES_API: &str =
+    "https://api.github.com/repos/Gentleman-Programming/gentle-shell-gpui/releases";
+
+pub(super) fn fetch_release(words: &Words) -> Result<Release, Problem> {
+    fetch_release_at(&format!("{RELEASES_API}/latest"), words)
+}
+
+/// The upstream project's latest stable release, for the Updates screen.
+pub(super) fn fetch_upstream_release(words: &Words) -> Result<Release, Problem> {
+    fetch_release_at(&format!("{UPSTREAM_RELEASES_API}/latest"), words)
+}`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/app_update/mod.rs",
+    what: "Check the upstream project's latest release beside this build's own",
+    edits: [
+      {
+        find: `pub struct AppUpdate {
+    pub status: Status,
+    _job: Task<()>,
+}`,
+        replace: `pub struct AppUpdate {
+    pub status: Status,
+    /// The upstream project's latest release, when the check has answered.
+    pub upstream: Option<Result<Release, Problem>>,
+    _job: Task<()>,
+    _upstream_job: Task<()>,
+}`,
+      },
+      {
+        find: `    cx.set_global(AppUpdate {
+        status: Status::Idle,
+        _job: Task::ready(()),
+    });`,
+        replace: `    cx.set_global(AppUpdate {
+        status: Status::Idle,
+        upstream: None,
+        _job: Task::ready(()),
+        _upstream_job: Task::ready(()),
+    });`,
+      },
+      {
+        find: `pub fn status(cx: &App) -> &Status {
+    &cx.global::<AppUpdate>().status
+}`,
+        replace: `pub fn status(cx: &App) -> &Status {
+    &cx.global::<AppUpdate>().status
+}
+
+/// The upstream project's latest release, when checked.
+pub fn upstream(cx: &App) -> Option<&Result<Release, Problem>> {
+    cx.try_global::<AppUpdate>()?.upstream.as_ref()
+}
+
+/// Check the upstream repository's latest release beside this build's own.
+pub fn check_upstream(cx: &mut App) {
+    let words = Words::read(cx);
+    let job = cx.spawn(async move |cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move { network::fetch_upstream_release(&words) })
+            .await;
+        cx.update(|cx| {
+            cx.update_global::<AppUpdate, _>(|update, _| update.upstream = Some(result));
+        });
+    });
+    cx.global_mut::<AppUpdate>()._upstream_job = job;
+}`,
+      },
+      {
+        find: `            Err(_) => Status::Idle,
+        };
+        cx.update(|cx| set_status(status, cx));
+    });
+    cx.global_mut::<AppUpdate>()._job = job;
+}`,
+        replace: `            Err(_) => Status::Idle,
+        };
+        cx.update(|cx| set_status(status, cx));
+    });
+    cx.global_mut::<AppUpdate>()._job = job;
+    check_upstream(cx);
+}`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/settings/app.rs",
+    what: "Show the upstream latest release and its releases page in Updates",
+    edits: [
+      {
+        find: `    .child(row(
+        language::text(cx, "settings.updates.app.version"),
+        version(cx),
+    ))
+    .child(state)`,
+        replace: `    .child(row(
+        language::text(cx, "settings.updates.app.version"),
+        version(cx),
+    ))
+    .child(row(
+        language::text(cx, "settings.updates.app.upstream"),
+        match app_update::upstream(cx) {
+            None => "…".to_string(),
+            Some(Ok(release)) => format!("v{}", release.version),
+            Some(Err(_)) => "—".to_string(),
+        },
+    ))
+    .child(state)`,
+      },
+      {
+        find: `        actions().mt_2().child(
+            ActionButton::new("app-update-check")
+                .secondary()
+                .small()
+                .icon(Icon::new(IconName::RefreshCw))
+                .label(language::text(cx, "settings.updates.check"))
+                .loading(matches!(status, app_update::Status::Checking))
+                .disabled(status.busy())
+                .on_click(|_, _, cx| app_update::check(true, cx)),
+        ),`,
+        replace: `        actions()
+            .mt_2()
+            .child(
+                ActionButton::new("app-update-check")
+                    .secondary()
+                    .small()
+                    .icon(Icon::new(IconName::RefreshCw))
+                    .label(language::text(cx, "settings.updates.check"))
+                    .loading(matches!(status, app_update::Status::Checking))
+                    .disabled(status.busy())
+                    .on_click(|_, _, cx| app_update::check(true, cx)),
+            )
+            .child(releases_button(
+                "app-upstream-releases",
+                "https://github.com/Gentleman-Programming/gentle-shell-gpui/releases".to_string(),
+            )),`,
+      },
+    ],
+  },
+  {
+    file: "crates/core/locales/en.json",
+    what: "Strings for the model picker favorites and the upstream release row",
+    edits: [
+      {
+        find: `  "session.picker.effort.thinking.show": "Show",
+  "session.picker.loading": "Loading models…",`,
+        replace: `  "session.picker.effort.thinking.show": "Show",
+  "session.picker.favorite_add": "Add to favorites",
+  "session.picker.favorite_remove": "Remove from favorites",
+  "session.picker.favorites": "Favorites",
+  "session.picker.loading": "Loading models…",`,
+      },
+      {
+        find: `  "settings.updates.app.version": "Version",
+  "settings.updates.app.development_build": "development build",`,
+        replace: `  "settings.updates.app.version": "Version",
+  "settings.updates.app.upstream": "Upstream latest",
+  "settings.updates.app.development_build": "development build",`,
+      },
+    ],
+  },
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.

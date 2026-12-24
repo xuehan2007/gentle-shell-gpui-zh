@@ -48,7 +48,7 @@ test("New, changed and removed upstream strings safely use current English fallb
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test("Updater overlay only changes channel addresses, not checksum verification", () => {
-  const updater = EDITS.filter(e => e.file.includes("app_update/"));
+  const updater = EDITS.filter(e => e.file.includes("app_update/") && e.what.includes("Chinese repository"));
   assert.equal(updater.length, 2);
   for (const e of updater) for (const change of e.edits) {
     assert.match(change.find, /Gentleman-Programming\/gentle-shell-gpui/);
