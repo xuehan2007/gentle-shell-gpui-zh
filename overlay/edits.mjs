@@ -549,6 +549,30 @@ pub fn check_upstream(cx: &mut App) {
     ],
   },
   {
+    file: "crates/server/src/saved.rs",
+    what: "Drop host extensions saved by an older build when restoring a session",
+    edits: [
+      {
+        find: `        let launch = match value.get("launch").filter(|launch| !launch.is_null()) {
+            None => None,
+            // One that can't be read starts as the server chooses.
+            Some(launch) => Launch::parse(launch).ok(),
+        };`,
+        replace: `        let launch = match value.get("launch").filter(|launch| !launch.is_null()) {
+            None => None,
+            // One that can't be read starts as the server chooses. Host
+            // extensions saved by an older build are dropped: the Go backend
+            // extension provides those tools and the saved files would only
+            // conflict with it.
+            Some(launch) => Launch::parse(launch).ok().map(|mut launch| {
+                launch.extensions.clear();
+                launch
+            }),
+        };`,
+      },
+    ],
+  },
+  {
     file: "crates/core/locales/en.json",
     what: "Strings for the model picker favorites and the upstream release row",
     edits: [
