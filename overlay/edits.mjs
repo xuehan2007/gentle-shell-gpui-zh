@@ -2315,6 +2315,238 @@ fn user_bubble_with(
     ],
   },
 
+  {
+    file: "crates/server/src/hub.rs",
+    what: "Expose this server's state folder to the phone access relay bridge",
+    edits: [
+      {
+        find: `    /// Every machine, as \`/api/events\`' \`machines\` says them.
+    pub fn machines(&self) -> Value {`,
+        replace: `    /// Where this server keeps its state (its own endpoint included).
+    pub fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    /// Every machine, as \`/api/events\`' \`machines\` says them.
+    pub fn machines(&self) -> Value {`,
+      },
+    ],
+  },
+  {
+    file: "crates/server/src/web.rs",
+    what: "Serve the session relay over WebSocket on the phone access prefix for the mobile app",
+    edits: [
+      {
+        find: `        ("GET", "/api/events") => {
+            events(stream, hub, stop);
+            return;
+        }
+        ("GET", "/api/session") => {`,
+        replace: `        ("GET", "/api/events") => {
+            events(stream, hub, stop);
+            return;
+        }
+        ("GET", "/ws") => {
+            match ws::handshake(&mut stream, &request) {
+                Ok(()) => ws::bridge(stream, hub, stop),
+                Err((status, why)) => {
+                    let _ = reply(&mut stream, status, &json!({"error": why}));
+                }
+            }
+            return;
+        }
+        ("GET", "/api/session") => {`,
+      },
+      {
+        find: `#[cfg(test)]
+mod tests {`,
+        replace: `mod ws {
+    //! The session relay over WebSocket: the mobile app, through a Cloudflare
+    //! Tunnel (or any reverse proxy) on the phone access prefix, speaks the
+    //! relay protocol in text frames. Each frame is bridged to this machine's
+    //! own relay socket, so the phone has the access of a program here.
+
+    use super::*;
+    use base64::Engine as _;
+    use std::net::Shutdown;
+
+    const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    const MAX_FRAME: usize = 48 * 1024 * 1024;
+
+    /// Answer the opening handshake (RFC 6455); the caller then bridges.
+    pub fn handshake(stream: &mut TcpStream, request: &Request) -> Result<(), (u16, String)> {
+        let key = request
+            .header("sec-websocket-key")
+            .filter(|key| !key.trim().is_empty())
+            .ok_or((400, "a websocket handshake needs Sec-WebSocket-Key".to_string()))?;
+        if !request
+            .header("upgrade")
+            .unwrap_or_default()
+            .trim()
+            .eq_ignore_ascii_case("websocket")
+        {
+            return Err((400, "not a websocket upgrade".to_string()));
+        }
+        let mut input = key.trim().as_bytes().to_vec();
+        input.extend_from_slice(GUID.as_bytes());
+        let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &input);
+        let accept = base64::engine::general_purpose::STANDARD.encode(digest.as_ref());
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: {accept}\\r\\n\\r\\n"
+                )
+                .as_bytes(),
+            )
+            .map_err(|error| (500, error.to_string()))?;
+        stream.flush().ok();
+        Ok(())
+    }
+
+    /// One frame: \`(fin | opcode, payload)\`; \`None\` on end of stream or a
+    /// frame past the bound.
+    fn read_frame(stream: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+        let mut head = [0u8; 2];
+        stream.read_exact(&mut head).ok()?;
+        let opcode = head[0] & 0x0f;
+        let fin = head[0] & 0x80;
+        let masked = head[1] & 0x80 != 0;
+        let mut len = u64::from(head[1] & 0x7f);
+        if len == 126 {
+            let mut b = [0u8; 2];
+            stream.read_exact(&mut b).ok()?;
+            len = u64::from(u16::from_be_bytes(b));
+        } else if len == 127 {
+            let mut b = [0u8; 8];
+            stream.read_exact(&mut b).ok()?;
+            len = u64::from_be_bytes(b);
+        }
+        if len as usize > MAX_FRAME {
+            return None;
+        }
+        let mask = if masked {
+            let mut m = [0u8; 4];
+            stream.read_exact(&mut m).ok()?;
+            Some(m)
+        } else {
+            None
+        };
+        let mut payload = vec![0u8; len as usize];
+        stream.read_exact(&mut payload).ok()?;
+        if let Some(mask) = mask {
+            for (i, byte) in payload.iter_mut().enumerate() {
+                *byte ^= mask[i % 4];
+            }
+        }
+        Some((fin | opcode, payload))
+    }
+
+    fn send_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
+        let mut head = Vec::with_capacity(10);
+        head.push(0x80 | opcode);
+        let len = payload.len();
+        if len < 126 {
+            head.push(len as u8);
+        } else if len <= 0xffff {
+            head.push(126);
+            head.extend_from_slice(&(len as u16).to_be_bytes());
+        } else {
+            head.push(127);
+            head.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+        stream.write_all(&head)?;
+        stream.write_all(payload)?;
+        stream.flush()
+    }
+
+    /// Bridge frames on \`stream\` to this machine's own relay socket.
+    pub fn bridge(stream: TcpStream, hub: &Hub, stop: &AtomicBool) {
+        let socket = match crate::local::connect(hub.paths()) {
+            Ok(socket) => socket,
+            Err(error) => {
+                eprintln!("phone access: relay over websocket: {error}");
+                return;
+            }
+        };
+        let connection = match pi_rpc::remote::Connection::plain(
+            crate::local::relay_stream(socket),
+            "web socket".into(),
+        ) {
+            Ok(connection) => connection,
+            Err(error) => {
+                eprintln!("phone access: relay over websocket: {error:#}");
+                return;
+            }
+        };
+        // Transparent: the client's first frame is its \`hello\`, which the
+        // server here answers as it would for any local client.
+        let Ok(mut writer) = stream.try_clone() else {
+            connection.finish();
+            return;
+        };
+        let incoming = connection.incoming();
+        let closing = AtomicBool::new(false);
+        let mut reader = stream;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut buffer = Vec::new();
+                while let Ok(message) = incoming.recv_blocking() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    buffer.clear();
+                    if serde_json::to_writer(&mut buffer, &message).is_err() {
+                        continue;
+                    }
+                    if send_frame(&mut writer, 0x1, &buffer).is_err() {
+                        break;
+                    }
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                }
+                let _ = send_frame(&mut writer, 0x8, &[]);
+                let _ = writer.shutdown(Shutdown::Write);
+                closing.store(true, Ordering::SeqCst);
+            });
+            let mut pending: Vec<u8> = Vec::new();
+            while !stop.load(Ordering::SeqCst) && !closing.load(Ordering::SeqCst) {
+                let Some((head, payload)) = read_frame(&mut reader) else {
+                    break;
+                };
+                match head & 0x0f {
+                    0x0 => pending.extend_from_slice(&payload),
+                    0x1 | 0x2 => pending = payload,
+                    0x8 => break,
+                    0x9 => {
+                        let _ = send_frame(&mut reader, 0xa, &payload);
+                        continue;
+                    }
+                    0xa => continue,
+                    _ => break,
+                }
+                if head & 0x80 == 0 {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_slice::<Value>(&pending) else {
+                    break;
+                };
+                if !value.is_object() || connection.send(&value).is_err() {
+                    break;
+                }
+                pending.clear();
+            }
+            connection.finish();
+            let _ = reader.shutdown(Shutdown::Both);
+        });
+    }
+}
+#[cfg(test)]
+mod tests {`,
+      },
+    ],
+  },
+
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.
