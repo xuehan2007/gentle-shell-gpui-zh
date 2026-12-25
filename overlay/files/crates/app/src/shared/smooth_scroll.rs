@@ -154,6 +154,10 @@ pub fn wheel_list(state: &ListState, smooth: &mut Smooth, down: f32) {
 /// One frame of the transcript list's eased offset; returns whether another
 /// frame is owed.
 pub fn step_list(state: &ListState, smooth: &mut Smooth) -> bool {
+    // Adopt an offset the list moved to by other means (wheel with smooth
+    // scrolling off, keyboard, scrollbar, a new message): otherwise `shown`
+    // is stale and every frame pulls the list back to it.
+    sync_list(state, smooth);
     let max = f32::from(state.max_offset_for_scrollbar().y);
     let before = -f32::from(state.scroll_px_offset_for_scrollbar().y);
     let (shown, more) = smooth.step(max);
@@ -170,10 +174,10 @@ pub fn wheel_handle(
     handle: &ScrollHandle,
     smooth: &mut Smooth,
     event: &ScrollEvent,
-    window: &Window,
+    window: &mut Window,
 ) {
     let down = wheel_down(event, window);
-    if down == 0. {
+    if down == 0. || !down.is_finite() {
         return;
     }
     let max = f32::from(handle.max_offset().y).max(0.);
@@ -183,10 +187,13 @@ pub fn wheel_handle(
     } else {
         let max = if max.is_finite() { max.max(0.) } else { 0. };
         let current = -f32::from(handle.offset().y);
-        if !current.is_finite() || !down.is_finite() || max <= 0. {
+        if !current.is_finite() || max <= 0. {
             return;
         }
         let next = (current + down).clamp(0., max);
         handle.set_offset(point(px(0.), px(-next)));
     }
+    // Nothing else notifies after a wheel event: without this the new offset
+    // (and the first eased frame) is never drawn.
+    window.refresh();
 }
