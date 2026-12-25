@@ -68,24 +68,30 @@ impl Smooth {
 
     /// Adopt an offset the area moved to by other means (keyboard, a click).
     pub fn reset(&mut self, offset: f32) {
-        self.shown = offset.max(0.);
+        self.shown = if offset.is_finite() { offset.max(0.) } else { 0. };
         self.target = self.shown;
         self.moving = false;
     }
 
-    /// A wheel delta (down positive), kept in `0..=max`.
+    /// A wheel delta (down positive), kept in `0..=max`. A `max` below
+    /// zero (an area not laid out yet) or a NaN delta leaves the offset
+    /// alone: `clamp` panics when `min > max` or either is NaN.
     pub fn wheel(&mut self, down: f32, max: f32) {
-        let max = max.max(0.);
+        let max = if max.is_finite() { max.max(0.) } else { 0. };
+        if !down.is_finite() || max <= 0. {
+            return;
+        }
         self.target = (self.target + down).clamp(0., max);
-        self.shown = self.shown.clamp(0., max);
+        self.shown = if self.shown.is_finite() { self.shown.clamp(0., max) } else { 0. };
         self.moving = true;
     }
 
     /// Advance one frame; returns the offset to show and whether more frames
     /// follow.
     pub fn step(&mut self, max: f32) -> (f32, bool) {
-        let max = max.max(0.);
-        self.target = self.target.clamp(0., max);
+        let max = if max.is_finite() { max.max(0.) } else { 0. };
+        self.target = if self.target.is_finite() { self.target.clamp(0., max) } else { 0. };
+        self.shown = if self.shown.is_finite() { self.shown.clamp(0., max) } else { 0. };
         let remaining = self.target - self.shown;
         if remaining.abs() < LAND {
             self.shown = self.target;
@@ -137,7 +143,7 @@ pub fn sync_list(state: &ListState, smooth: &mut Smooth) {
 /// already scrolled natively, so this only feeds the eased target (the caller
 /// undid the native move).
 pub fn wheel_list(state: &ListState, smooth: &mut Smooth, down: f32) {
-    if down == 0. {
+    if down == 0. || !down.is_finite() {
         return;
     }
     let max = f32::from(state.max_offset_for_scrollbar().y);
@@ -152,7 +158,7 @@ pub fn step_list(state: &ListState, smooth: &mut Smooth) -> bool {
     let before = -f32::from(state.scroll_px_offset_for_scrollbar().y);
     let (shown, more) = smooth.step(max);
     let delta = shown - before;
-    if delta != 0. {
+    if delta != 0. && delta.is_finite() {
         state.scroll_by(px(delta));
     }
     more
@@ -175,7 +181,11 @@ pub fn wheel_handle(
         sync_handle(handle, smooth);
         smooth.wheel(down, max);
     } else {
+        let max = if max.is_finite() { max.max(0.) } else { 0. };
         let current = -f32::from(handle.offset().y);
+        if !current.is_finite() || !down.is_finite() || max <= 0. {
+            return;
+        }
         let next = (current + down).clamp(0., max);
         handle.set_offset(point(px(0.), px(-next)));
     }
