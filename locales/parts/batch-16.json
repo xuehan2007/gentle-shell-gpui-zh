@@ -571,5 +571,9 @@
   "settings.nav.general.tray.description": "关闭窗口时让程序留在系统托盘，可从托盘菜单重新显示或退出",
   "settings.tray.close_to_tray": "关闭窗口时最小化到托盘",
   "settings.tray.close_to_tray.hint": "开启后点 X 只会隐藏窗口，程序继续在后台运行；右键托盘图标可以重新显示窗口或退出。",
+  "settings.nav.general.data": "数据目录",
+  "settings.nav.general.data.description": "后端数据存放位置：dataDir 目录下的 pig-home 与 agent 文件夹",
+  "settings.data.dir": "数据目录",
+  "settings.data.dir.hint": "留空使用默认位置。后端启动时读取 dataDir，改完需要重启应用生效。",
   "session.view.aborted": "已中止"
 }

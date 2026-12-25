@@ -17,7 +17,7 @@
 // is no longer whole stops the build and says what changed.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -114,6 +114,23 @@ for (const { file, what, edits } of EDITS) {
   }
   writeFileSync(path, crlf ? text.replace(/\n/g, "\r\n") : text);
   report.push(`${file}: ${what}`);
+}
+
+// 2b. Files the overlay adds itself (sources kept under overlay/files/).
+const extraRoot = join(ROOT, "overlay", "files");
+if (existsSync(extraRoot)) {
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const from = join(dir, entry.name);
+      if (entry.isDirectory()) { walk(from); continue; }
+      const relative = from.slice(extraRoot.length + 1);
+      const to = join(work, relative);
+      mkdirSync(dirname(to), { recursive: true });
+      cpSync(from, to);
+      report.push(`${relative}: added`);
+    }
+  };
+  walk(extraRoot);
 }
 
 // 3. The Chinese catalog, assembled from the reviewed parts.

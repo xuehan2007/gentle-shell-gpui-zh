@@ -6,6 +6,8 @@
 // Every edit is anchored on text that must still be there: when upstream moves
 // the anchor, the edit fails loudly instead of silently doing nothing.
 
+import { SMOOTH_EDITS } from "./smooth-edits.mjs";
+
 export const EDITS = [
   {
     file: "crates/core/src/locale.rs",
@@ -2708,6 +2710,314 @@ mod tests {`,
       { find: "  \"session.view.click_to_collapse\": \"Click to collapse\",", replace: "  \"session.view.aborted\": \"Aborted\",\n  \"session.view.click_to_collapse\": \"Click to collapse\"," },
     ],
   },
+
+  {
+    file: "crates/app/src/features/settings/mod.rs",
+    what: "Configuration › General › Data directory: an input that saves dataDir on Enter or blur",
+    edits: [
+      {
+        find: `    settings_search: Entity<InputState>,
+    _settings_search: Subscription,
+    shortcut_search: Entity<InputState>,`,
+        replace: `    settings_search: Entity<InputState>,
+    _settings_search: Subscription,
+    /// The data folder typed in Configuration › General › Data directory
+    /// (\`dataDir\` in the app's settings.json).
+    data_dir: Entity<InputState>,
+    _data_dir: Subscription,
+    shortcut_search: Entity<InputState>,`,
+      },
+      {
+        find: `        let theme_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::shared::language::text(
+                cx,
+                "settings.appearance.themes.search",
+            ))
+        });`,
+        replace: `        // The data folder (settings.json \`dataDir\`): Enter or leaving the
+        // field saves it; the backend reads it when it next starts.
+        let stored_data_dir = crate::shared::themes::store_path()
+            .and_then(|path| crate::shared::themes::read_key(&path, "dataDir"))
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let data_dir = cx.new(|cx| {
+            let mut state = InputState::new(window, cx)
+                .placeholder(crate::shared::language::text(cx, "settings.data.dir"));
+            state.set_value(stored_data_dir, window, cx);
+            state
+        });
+        let data_dir_subscription = cx.subscribe(&data_dir, |_, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let value = input.read(cx).value().trim().to_string();
+                let saved = if value.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::Value::String(value)
+                };
+                if let Some(path) = crate::shared::themes::store_path()
+                    && let Err(err) = crate::shared::themes::write_key(&path, "dataDir", saved)
+                {
+                    eprintln!("gentle-shell-gpui: could not save dataDir: {err}");
+                }
+            }
+        });
+        let theme_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::shared::language::text(
+                cx,
+                "settings.appearance.themes.search",
+            ))
+        });`,
+      },
+      {
+        find: `            settings_search,
+            _settings_search: settings_search_subscription,
+            shortcut_search,`,
+        replace: `            settings_search,
+            _settings_search: settings_search_subscription,
+            data_dir,
+            _data_dir: data_dir_subscription,
+            shortcut_search,`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/settings/navigation.rs",
+    what: "Configuration › General › Data directory page in the rail (34 → 35 pages)",
+    edits: [
+      { find: "    GeneralFeedback,\n    GeneralTray,\n    AppearanceWorkspace,", replace: "    GeneralFeedback,\n    GeneralTray,\n    GeneralData,\n    AppearanceWorkspace," },
+      { find: "    pub const ALL: [Self; 34] = [", replace: "    pub const ALL: [Self; 35] = [" },
+      { find: "        Self::GeneralFeedback,\n        Self::GeneralTray,\n        Self::AppearanceWorkspace,", replace: "        Self::GeneralFeedback,\n        Self::GeneralTray,\n        Self::GeneralData,\n        Self::AppearanceWorkspace," },
+      { find: "            Self::GeneralTray => (\n                C::General,\n                \"settings-nav-general-tray\",\n                \"settings.nav.general.tray\",\n                \"settings.nav.general.tray.description\",\n                \"tray system tray background close window minimize hide quit\",\n            ),", replace: "            Self::GeneralTray => (\n                C::General,\n                \"settings-nav-general-tray\",\n                \"settings.nav.general.tray\",\n                \"settings.nav.general.tray.description\",\n                \"tray system tray background close window minimize hide quit\",\n            ),\n            Self::GeneralData => (\n                C::General,\n                \"settings-nav-general-data\",\n                \"settings.nav.general.data\",\n                \"settings.nav.general.data.description\",\n                \"data directory dir folder dataDir storage pig home agent sessions config path location\",\n            )," },
+    ],
+  },
+  {
+    file: "crates/app/src/features/settings/pages/mod.rs",
+    what: "Render the Data directory page",
+    edits: [
+      { find: "            SettingsPage::GeneralTray => Some(page_.child(general::tray(cx))),", replace: "            SettingsPage::GeneralTray => Some(page_.child(general::tray(cx))),\n            SettingsPage::GeneralData => Some(page_.child(general::data(self, cx)))," },
+    ],
+  },
+  {
+    file: "crates/app/src/features/settings/pages/general.rs",
+    what: "The Data directory page: the dataDir input",
+    edits: [
+      { find: "use gpui_kit::component::{Icon, h_flex, v_flex};", replace: "use gpui_kit::component::input::Input;\nuse gpui_kit::component::{Icon, h_flex, v_flex};" },
+      { find: "    layout::{actions, pending_row, row, section, section_described, setting, switch},", replace: "    layout::{actions, field, pending_row, row, section, section_described, setting, stacked, switch}," },
+      { find: "pub(super) fn shell(", replace: "/// Configuration › General › Data directory: where the backend keeps its\n/// pig-home and agent folders under \`dataDir\` in settings.json.\npub(super) fn data(view: &SettingsView, cx: &mut Context<SettingsView>) -> Div {\n    v_flex().gap_3().child(\n        section_described(\n            IconName::FolderOpen,\n            language::text(cx, \"settings.nav.general.data\"),\n            language::text(cx, \"settings.nav.general.data.description\"),\n        )\n        .child(stacked(\n            language::text(cx, \"settings.data.dir\"),\n            Some(language::text(cx, \"settings.data.dir.hint\").into()),\n            field(Input::new(&view.data_dir).appearance(false), false),\n        )),\n    )\n}\n\npub(super) fn shell(" },
+    ],
+  },
+  {
+    file: "crates/core/locales/en.json",
+    what: "English keys for the Data directory page",
+    edits: [
+      {
+        find: `  "settings.nav.general.tray.description": "Keep the app in the system tray when the window closes, and show it or quit from the tray menu",`,
+        replace: `  "settings.nav.general.tray.description": "Keep the app in the system tray when the window closes, and show it or quit from the tray menu",
+  "settings.nav.general.data": "Data directory",
+  "settings.nav.general.data.description": "Where the backend keeps its data: the dataDir folder's pig-home and agent folders",
+  "settings.data.dir": "Data directory",
+  "settings.data.dir.hint": "Leave empty for the default. The backend reads dataDir when it starts; restart the app after changing it.",`,
+      },
+    ],
+  },
+
+  {
+    file: "crates/core/src/transcript.rs",
+    what: "Measure the whole turn's stats once it settles (not each assistant message)",
+    edits: [
+      {
+        find: `/// How a finished answer performed: wall time and output speed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnswerStats {
+    pub duration_ms: u64,
+    pub tok_per_sec: f64,
+}`,
+        replace: `/// How a finished answer performed: wall time and output speed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnswerStats {
+    /// When the turn's last assistant message arrived (Unix ms).
+    pub at: Option<u64>,
+    pub duration_ms: u64,
+    pub tok_per_sec: f64,
+}`,
+      },
+      {
+        find: `    /// When the answer being streamed started.
+    stream_started: Option<Instant>,
+    /// Recent (time, output tokens) samples of the answer being streamed.
+    stream_samples: Vec<(Instant, u64)>,`,
+        replace: `    /// When the current turn started, the output tokens its assistant
+    /// messages reported so far, and its last assistant item and timestamp.
+    turn_started: Option<Instant>,
+    turn_output: u64,
+    turn_last: Option<(usize, Option<u64>)>,
+    /// Recent (time, output tokens) samples of the answer being streamed.
+    stream_samples: Vec<(Instant, u64)>,`,
+      },
+      {
+        find: `            answer_stats: HashMap::new(),
+            answer_stamps: HashMap::new(),
+            stream_started: None,
+            stream_samples: Vec::new(),`,
+        replace: `            answer_stats: HashMap::new(),
+            answer_stamps: HashMap::new(),
+            turn_started: None,
+            turn_output: 0,
+            turn_last: None,
+            stream_samples: Vec::new(),`,
+      },
+      {
+        find: `            "agent_start" => self.running = true,
+            "agent_settled" => {
+                self.running = false;
+                self.close_stream();`,
+        replace: `            "agent_start" => {
+                self.running = true;
+                self.turn_started = Some(Instant::now());
+                self.turn_output = 0;
+                self.turn_last = None;
+            }
+            "agent_settled" => {
+                self.running = false;
+                self.close_stream();
+                self.finish_turn();`,
+      },
+      {
+        find: `        self.answer_stamps = history.answer_stamps;
+        self.stream_started = None;
+        self.stream_samples.clear();`,
+        replace: `        self.answer_stamps = history.answer_stamps;
+        self.turn_started = None;
+        self.turn_output = 0;
+        self.turn_last = None;
+        self.stream_samples.clear();`,
+      },
+      {
+        find: `        self.user_times.clear();
+        self.answer_stats.clear();
+        self.stream_started = None;
+        self.stream_samples.clear();`,
+        replace: `        self.user_times.clear();
+        self.answer_stats.clear();
+        self.turn_started = None;
+        self.turn_output = 0;
+        self.turn_last = None;
+        self.stream_samples.clear();`,
+      },
+      {
+        find: `                self.streaming = Some(self.items.len() - 1);
+                self.stream_started = Some(Instant::now());
+                self.stream_samples.clear();`,
+        replace: `                self.streaming = Some(self.items.len() - 1);
+                self.stream_samples.clear();`,
+      },
+      {
+        find: `        self.stream_samples.clear();
+        if let Some(started) = self.stream_started.take() {
+            let elapsed = started.elapsed();
+            if elapsed.as_millis() >= 50 {
+                let output = parse_usage(&message["usage"]).map_or(0, |u| u.output);
+                let secs = elapsed.as_secs_f64();
+                let stats = AnswerStats {
+                    duration_ms: elapsed.as_millis() as u64,
+                    tok_per_sec: if secs > 0.0 { output as f64 / secs } else { 0.0 },
+                };
+                self.answer_stats.insert(index, stats);
+                if let Some(stamp) = message["timestamp"].as_u64() {
+                    self.answer_stamps.insert(stamp, stats);
+                }
+            }
+        }
+    }
+
+    fn record_stream_sample`,
+        replace: `        self.stream_samples.clear();
+        // The turn's stats cover every assistant message in it; they are
+        // written when the turn settles.
+        if self.turn_started.is_some() {
+            self.turn_output += parse_usage(&message["usage"]).map_or(0, |u| u.output);
+            self.turn_last = Some((index, message["timestamp"].as_u64()));
+        }
+    }
+
+    /// Close the turn: its wall time and average output speed go on its
+    /// last assistant message.
+    fn finish_turn(&mut self) {
+        let Some(started) = self.turn_started.take() else {
+            self.turn_output = 0;
+            self.turn_last = None;
+            return;
+        };
+        let output = std::mem::take(&mut self.turn_output);
+        let last = self.turn_last.take();
+        let elapsed = started.elapsed();
+        if elapsed.as_millis() < 50 {
+            return;
+        }
+        let secs = elapsed.as_secs_f64();
+        let stats = AnswerStats {
+            at: last.and_then(|(_, stamp)| stamp),
+            duration_ms: elapsed.as_millis() as u64,
+            tok_per_sec: if secs > 0.0 { output as f64 / secs } else { 0.0 },
+        };
+        if let Some((index, stamp)) = last {
+            self.answer_stats.insert(index, stats);
+            if let Some(stamp) = stamp {
+                self.answer_stamps.insert(stamp, stats);
+            }
+            self.touch(index);
+        }
+    }
+
+    fn record_stream_sample`,
+      },
+      {
+        find: `    fn close_stream(&mut self) {
+        self.stream_started = None;
+        self.stream_samples.clear();`,
+        replace: `    fn close_stream(&mut self) {
+        self.stream_samples.clear();`,
+      },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view.rs",
+    what: "Show the answer's time before its turn stats",
+    edits: [
+      {
+        find: `                if has_text && let Some(stats) = self.transcript.answer_stats(ix) {
+                    column = column.child(
+                        div()
+                            .text_size(rems(10.5 / 16.))
+                            .text_color(ui::faint())
+                            .child(format!(
+                                "{} · {:.1} tok/s",
+                                ui::format_duration(stats.duration_ms),
+                                stats.tok_per_sec
+                            )),
+                    );
+                }`,
+        replace: `                if has_text && let Some(stats) = self.transcript.answer_stats(ix) {
+                    let body = format!(
+                        "{} · {:.1} tok/s",
+                        ui::format_duration(stats.duration_ms),
+                        stats.tok_per_sec
+                    );
+                    let label = match stats.at {
+                        Some(at) => format!("{} · {body}", local_hhmm(at)),
+                        None => body,
+                    };
+                    column = column.child(
+                        div()
+                            .text_size(rems(10.5 / 16.))
+                            .text_color(ui::faint())
+                            .child(label),
+                    );
+                }`,
+      },
+    ],
+  },
+  ...SMOOTH_EDITS,
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.

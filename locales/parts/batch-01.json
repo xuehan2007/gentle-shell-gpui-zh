@@ -172,6 +172,8 @@
   "settings.appearance.theme.animate_unfocused_hint": "应用不在前台时也让场景和 Agent UI 动效继续运行。会消耗更多电量。",
   "settings.appearance.theme.animate_working": "工作时动画",
   "settings.appearance.theme.animate_working_hint": "关闭后，你打字或 agent 工作时场景保持静止，几秒后再恢复运动。占用更少 CPU。",
+  "settings.appearance.theme.smooth_scroll": "平滑滚动",
+  "settings.appearance.theme.smooth_scroll_hint": "在会话正文、侧栏树、设置页、模型列表和智能体面板中，滚轮与触控板滚动会缓动到目标位置，而不是瞬间跳动。",
   "settings.appearance.theme.typing_kisses": "打字飞吻",
   "settings.appearance.theme.typing_kisses_auto": "自动",
   "settings.appearance.theme.typing_kisses_summary_auto": "打字时有飞吻飘起，系统开启减少动态效果时除外。",
