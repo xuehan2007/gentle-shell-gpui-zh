@@ -2547,6 +2547,81 @@ mod tests {`,
     ],
   },
 
+  {
+    file: "crates/core/src/transcript.rs",
+    what: "Keep answer stats across a history reload by the assistant message timestamp",
+    edits: [
+      {
+        find: `    /// How each finished answer performed, by item index.
+    pub answer_stats: HashMap<usize, AnswerStats>,`,
+        replace: `    /// How each finished answer performed, by item index.
+    pub answer_stats: HashMap<usize, AnswerStats>,
+    /// The same stats by the assistant message's own timestamp (Unix ms), so a
+    /// conversation reloaded from stored messages keeps them.
+    answer_stamps: HashMap<u64, AnswerStats>,`,
+      },
+      {
+        find: `            answer_stats: HashMap::new(),
+            stream_started: None,`,
+        replace: `            answer_stats: HashMap::new(),
+            answer_stamps: HashMap::new(),
+            stream_started: None,`,
+      },
+      {
+        find: `        self.answer_stats = history.answer_stats;
+        self.answer_stats.extend(moved_stats);`,
+        replace: `        self.answer_stats = history.answer_stats;
+        self.answer_stats.extend(moved_stats);
+        self.answer_stamps = history.answer_stamps;`,
+      },
+      {
+        find: `                Some("assistant") => {
+                    self.message_start(message);
+                    self.message_end(message);`,
+        replace: `                Some("assistant") => {
+                    self.message_start(message);
+                    self.message_end(message);
+                    if let Some(stamp) = message["timestamp"].as_u64()
+                        && let Some(stats) = self.answer_stamps.get(&stamp).copied()
+                    {
+                        let index = self.items.len().saturating_sub(1);
+                        self.answer_stats.insert(index, stats);
+                    }`,
+      },
+      {
+        find: `        if let Some(started) = self.stream_started.take() {
+            let elapsed = started.elapsed();
+            if elapsed.as_millis() >= 50 {
+                let output = parse_usage(&message["usage"]).map_or(0, |u| u.output);
+                let secs = elapsed.as_secs_f64();
+                self.answer_stats.insert(
+                    index,
+                    AnswerStats {
+                        duration_ms: elapsed.as_millis() as u64,
+                        tok_per_sec: if secs > 0.0 { output as f64 / secs } else { 0.0 },
+                    },
+                );
+            }
+        }`,
+        replace: `        if let Some(started) = self.stream_started.take() {
+            let elapsed = started.elapsed();
+            if elapsed.as_millis() >= 50 {
+                let output = parse_usage(&message["usage"]).map_or(0, |u| u.output);
+                let secs = elapsed.as_secs_f64();
+                let stats = AnswerStats {
+                    duration_ms: elapsed.as_millis() as u64,
+                    tok_per_sec: if secs > 0.0 { output as f64 / secs } else { 0.0 },
+                };
+                self.answer_stats.insert(index, stats);
+                if let Some(stamp) = message["timestamp"].as_u64() {
+                    self.answer_stamps.insert(stamp, stats);
+                }
+            }
+        }`,
+      },
+    ],
+  },
+
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.
