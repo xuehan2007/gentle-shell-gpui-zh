@@ -4579,5 +4579,13 @@
   "settings.models.default_model_search": "Search models…",
   "settings.models.providers.add_custom": "Add a provider",
   "settings.models.providers.add_custom_hint": "Pick an official preset or fill the form: name, base URL, API key and model ids. Saved to models.json; the key goes to auth.json.",
-  "settings.models.providers.save": "Save provider"
+  "settings.models.providers.save": "Save provider",
+  "settings.nav.general.persona": "Persona & instructions",
+  "settings.nav.general.persona.description": "Edit the global or project AGENTS.md instructions that shape the agent's behavior",
+  "settings.persona.global": "Global AGENTS.md",
+  "settings.persona.project": "Project AGENTS.md",
+  "settings.persona.save": "Save instructions",
+  "settings.persona.saved": "Saved (a timestamped backup was kept)",
+  "settings.persona.preset_gentleman": "Gentleman preset",
+  "settings.persona.preset_neutral": "Neutral preset"
 }

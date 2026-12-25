@@ -575,5 +575,13 @@
   "settings.nav.general.data.description": "后端数据存放位置：dataDir 目录下的 pig-home 与 agent 文件夹",
   "settings.data.dir": "数据目录",
   "settings.data.dir.hint": "留空使用默认位置。后端启动时读取 dataDir，改完需要重启应用生效。",
-  "session.view.aborted": "已中止"
+  "session.view.aborted": "已中止",
+  "settings.nav.general.persona": "人设与指令",
+  "settings.nav.general.persona.description": "编辑全局或当前项目的 AGENTS.md 指令，塑造 agent 的行为风格",
+  "settings.persona.global": "全局 AGENTS.md",
+  "settings.persona.project": "当前项目 AGENTS.md",
+  "settings.persona.save": "保存指令",
+  "settings.persona.saved": "已保存（旧文件已备份为 .bak-时间戳）",
+  "settings.persona.preset_gentleman": "Gentleman 预设",
+  "settings.persona.preset_neutral": "中性预设"
 }

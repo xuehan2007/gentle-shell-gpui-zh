@@ -4579,5 +4579,13 @@
   "settings.models.default_model_search": "搜索模型…",
   "settings.models.providers.add_custom": "添加供应商",
   "settings.models.providers.add_custom_hint": "点官方预置，或填写名称、Base URL、API Key 和模型 ID（逗号分隔）。写入 models.json，密钥写入 auth.json。",
-  "settings.models.providers.save": "保存供应商"
+  "settings.models.providers.save": "保存供应商",
+  "settings.nav.general.persona": "人设与指令",
+  "settings.nav.general.persona.description": "编辑全局或当前项目的 AGENTS.md 指令，塑造 agent 的行为风格",
+  "settings.persona.global": "全局 AGENTS.md",
+  "settings.persona.project": "当前项目 AGENTS.md",
+  "settings.persona.save": "保存指令",
+  "settings.persona.saved": "已保存（旧文件已备份为 .bak-时间戳）",
+  "settings.persona.preset_gentleman": "Gentleman 预设",
+  "settings.persona.preset_neutral": "中性预设"
 }
