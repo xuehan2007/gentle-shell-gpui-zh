@@ -2623,6 +2623,20 @@ mod tests {`,
     ],
   },
 
+  {
+    file: "crates/app/src/features/session/view/model_picker.rs",
+    what: "Hide the model picker sign-in row (no Pi package for the Go backend; Providers page signs in)",
+    edits: [
+      {
+        find: `        let (empty_key, show_sign_in) = model_picker_empty_state(loading, has_any);`,
+        replace: `        // This build's backend has no Pi package for the sign-in helper, so the
+        // picker's row would only error. Providers still sign in from their page.
+        let (empty_key, _) = model_picker_empty_state(loading, has_any);
+        let show_sign_in = false;`,
+      },
+    ],
+  },
+
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.
