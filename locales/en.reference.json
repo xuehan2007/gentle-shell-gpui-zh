@@ -701,9 +701,8 @@
   "settings.models.defaults.section": "Model defaults",
   "settings.models.default_model": "Default model",
   "settings.models.default_model_fallback": "first signed-in model",
-  "settings.models.default_model_edit": "Change the default model",
-  "settings.models.default_model_edit_hint": "Type provider/model (for example magpie/auto/qfmodel) and press Enter. A bare model id keeps the current provider; clear it to unset.",
-  "settings.models.default_model_placeholder": "provider/model",
+  "settings.models.default_model_edit": "Default model",
+  "settings.models.default_model_edit_hint": "Search and choose a model from models.json; the choice is saved as defaultProvider and defaultModel in the agent's settings.json.",
   "settings.models.default_effort": "Default effort",
   "settings.models.scoped": "Scoped models",
   "settings.models.all": "all",
@@ -4574,5 +4573,8 @@
   "workspace.badge.icon.puzzle": "Puzzle",
   "workspace.badge.icon.cat": "Cat",
   "session.composer.remove_image": "Remove image {}",
-  "session.composer.remove_pasted": "Remove pasted text {}"
+  "session.composer.remove_pasted": "Remove pasted text {}",
+  "settings.models.default_model_choose": "Choose a model",
+  "settings.models.default_model_close": "Close the list",
+  "settings.models.default_model_search": "Search models…"
 }
