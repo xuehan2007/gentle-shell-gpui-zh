@@ -4600,5 +4600,10 @@
   "providers.add.api_key": "API key",
   "providers.add.models": "Model IDs (comma separated)",
   "providers.add.save": "Save provider",
-  "providers.add.back": "Back to providers"
+  "providers.add.back": "Back to providers",
+  "settings.remote.cloudflare.test": "Test link",
+  "settings.remote.cloudflare.checking": "Testing the public link…",
+  "settings.remote.cloudflare.check_ok": "The public link works (HTTP {}).",
+  "settings.remote.cloudflare.check_bad": "The link answered HTTP {}. For a named tunnel, point Cloudflare's service at the phone-access port.",
+  "settings.remote.cloudflare.check_failed": "Could not reach the public link: {}"
 }

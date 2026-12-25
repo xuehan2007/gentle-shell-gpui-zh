@@ -596,5 +596,10 @@
   "providers.add.api_key": "API Key",
   "providers.add.models": "模型 ID（逗号分隔）",
   "providers.add.save": "保存供应商",
-  "providers.add.back": "返回供应商列表"
+  "providers.add.back": "返回供应商列表",
+  "settings.remote.cloudflare.test": "测试链接",
+  "settings.remote.cloudflare.checking": "正在测试公网链接…",
+  "settings.remote.cloudflare.check_ok": "公网链接可用（HTTP {}）。",
+  "settings.remote.cloudflare.check_bad": "链接返回 HTTP {}。Named Tunnel 请在 Cloudflare 把回源服务指向手机访问端口（如 47472）。",
+  "settings.remote.cloudflare.check_failed": "无法连接公网链接：{}"
 }
