@@ -75,14 +75,28 @@ impl Smooth {
 
     /// A wheel delta (down positive), kept in `0..=max`. A `max` below
     /// zero (an area not laid out yet) or a NaN delta leaves the offset
-    /// alone: `clamp` panics when `min > max` or either is NaN.
+    /// alone: `clamp` panics when `min > max` or either is NaN. At an edge
+    /// a wheel that pushes outward changes nothing: no animation runs, so
+    /// the area never bounces back against the edge.
     pub fn wheel(&mut self, down: f32, max: f32) {
         let max = if max.is_finite() { max.max(0.) } else { 0. };
         if !down.is_finite() || max <= 0. {
             return;
         }
-        self.target = (self.target + down).clamp(0., max);
-        self.shown = if self.shown.is_finite() { self.shown.clamp(0., max) } else { 0. };
+        if !self.shown.is_finite() || !self.target.is_finite() {
+            self.shown = 0.;
+            self.target = 0.;
+        }
+        let next = (self.target + down).clamp(0., max);
+        self.shown = self.shown.clamp(0., max);
+        // At the top or bottom an outward wheel clamps the target to where it
+        // already is: no animation starts, so the view never snaps back.
+        if (next - self.target).abs() < 0.01 {
+            self.target = next;
+            self.moving = false;
+            return;
+        }
+        self.target = next;
         self.moving = true;
     }
 
@@ -146,15 +160,23 @@ pub fn sync_list(state: &ListState, smooth: &mut Smooth) {
     }
 }
 
-/// A wheel delta (down positive, pixels) on the transcript's list: the list
-/// already scrolled natively, so this only feeds the eased target (the caller
-/// undid the native move).
-pub fn wheel_list(state: &ListState, smooth: &mut Smooth, down: f32) {
-    if down == 0. || !down.is_finite() {
+/// A wheel event on the transcript's list: the list scrolled natively before
+/// the bubble handler ran. Undo only the distance it actually moved — at an
+/// edge the native move is 0 and undoing the requested delta would throw the
+/// list away from the edge (the bounce seen at the top and bottom) — then
+/// feed the requested delta to the eased target.
+pub fn adopt_native_list(state: &ListState, smooth: &mut Smooth, down: f32) {
+    if !down.is_finite() || down == 0. {
         return;
     }
+    let current = -f32::from(state.scroll_px_offset_for_scrollbar().y);
+    let base = if smooth.shown().is_finite() { smooth.shown() } else { 0. };
+    let moved = if current.is_finite() { current - base } else { 0. };
+    if moved.abs() > 0.01 {
+        state.scroll_by(px(-moved));
+    }
     let max = f32::from(state.max_offset_for_scrollbar().y);
-    sync_list(state, smooth);
+    smooth.reset(base);
     smooth.wheel(down, max);
 }
 

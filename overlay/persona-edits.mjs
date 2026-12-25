@@ -7,12 +7,16 @@ export const PERSONA_EDITS = [
     what: "Persona editor state (global/project AGENTS.md)",
     edits: [
       {
+        find: "use gpui_kit::component::input::{InputEvent, InputState};",
+        replace: "use gpui_kit::component::input::{InputEvent, InputState, TextareaState};",
+      },
+      {
         find: "    provider_models: Entity<InputState>,",
-        replace: "    provider_models: Entity<InputState>,\n    /// The AGENTS.md editor (Configuration › General › Persona & instructions).\n    persona_editor: Entity<InputState>,\n    persona_project: bool,\n    persona_saved: bool,",
+        replace: "    provider_models: Entity<InputState>,\n    /// The AGENTS.md editor (Gentle AI › Persona & instructions).\n    persona_editor: Entity<gpui_kit::component::input::TextareaState>,\n    persona_project: bool,\n    persona_saved: bool,",
       },
       {
         find: "        let provider_models = cx.new(|cx| InputState::new(window, cx).placeholder(\"gpt-5, gpt-5-mini\"));",
-        replace: "        let provider_models = cx.new(|cx| InputState::new(window, cx).placeholder(\"gpt-5, gpt-5-mini\"));\n        let global_instructions = pi_rpc::resolve_homes().agent.join(\"AGENTS.md\");\n        let project_instructions = cwd.join(\"AGENTS.md\");\n        let persona_text = std::fs::read_to_string(&global_instructions).unwrap_or_default();\n        let persona_editor = cx.new(|cx| {\n            let mut state = InputState::new(window, cx);\n            state.set_value(persona_text, window, cx);\n            state\n        });",
+        replace: "        let provider_models = cx.new(|cx| InputState::new(window, cx).placeholder(\"gpt-5, gpt-5-mini\"));\n        let global_instructions = pi_rpc::resolve_homes().agent.join(\"AGENTS.md\");\n        let project_instructions = cwd.join(\"AGENTS.md\");\n        let persona_text = std::fs::read_to_string(&global_instructions).unwrap_or_default();\n        let persona_editor = cx.new(|cx| {\n            let mut state = TextareaState::new(window, cx).auto_grow(3, 12);\n            state.set_value(persona_text, window, cx);\n            state\n        });",
       },
       {
         find: "            provider_api_key,\n            provider_models,",
@@ -21,41 +25,109 @@ export const PERSONA_EDITS = [
     ],
   },
   {
-    file: "crates/app/src/features/settings/navigation.rs",
-    what: "Configuration › General › Persona & instructions page (35 → 36 pages)",
+    file: "crates/app/src/features/settings/background.rs",
+    what: "Persona & instructions editor inside Gentle AI (global/project AGENTS.md)",
     edits: [
       {
-        find: "    GeneralData,\n    AppearanceWorkspace,",
-        replace: "    GeneralData,\n    GeneralPersona,\n    AppearanceWorkspace,",
-      },
-      { find: "    pub const ALL: [Self; 35] = [", replace: "    pub const ALL: [Self; 36] = [" },
-      {
-        find: "        Self::GeneralData,\n        Self::AppearanceWorkspace,",
-        replace: "        Self::GeneralData,\n        Self::GeneralPersona,\n        Self::AppearanceWorkspace,",
+        find: "        section(IconName::ShieldCheck, \"Gentle AI\")\n            .child(setting(\n                language::text(cx, \"settings.agents.gentle_ai.persona\"),\n                None,\n                self.persona_controls(s, cx),\n            ))",
+        replace: "        section(IconName::ShieldCheck, \"Gentle AI\")\n            .child(self.instructions_editor(cx))\n            .child(setting(\n                language::text(cx, \"settings.agents.gentle_ai.persona\"),\n                None,\n                self.persona_controls(s, cx),\n            ))",
       },
       {
-        find: "                \"data directory dir folder dataDir storage pig home agent sessions config path location\",\n            ),",
-        replace: "                \"data directory dir folder dataDir storage pig home agent sessions config path location\",\n            ),\n            Self::GeneralPersona => (\n                C::General,\n                \"settings-nav-general-persona\",\n                \"settings.nav.general.persona\",\n                \"settings.nav.general.persona.description\",\n                \"persona instructions agents.md prompt system prompt global project gentle\",\n            ),",
-      },
-    ],
-  },
-  {
-    file: "crates/app/src/features/settings/pages/mod.rs",
-    what: "Render the Persona & instructions page",
-    edits: [
-      {
-        find: "            SettingsPage::GeneralData => Some(page_.child(general::data(self, cx))),",
-        replace: "            SettingsPage::GeneralData => Some(page_.child(general::data(self, cx))),\n            SettingsPage::GeneralPersona => Some(page_.child(general::persona(self, cx))),",
-      },
-    ],
-  },
-  {
-    file: "crates/app/src/features/settings/pages/general.rs",
-    what: "Persona & instructions page: global/project AGENTS.md, presets and save",
-    edits: [
-      {
-        find: "pub(super) fn shell(",
-        replace: "const PERSONA_GENTLEMAN: &str = \"- Be direct, technical, and concise.\\n- Act as a senior architect and teacher: concepts before code, no shortcuts.\\n- Treat AI as a tool directed by the human; never present yourself as a default chatbot.\\n- Push back when the user asks for code without enough context or understanding.\\n- Correct errors directly, explain why, and show the better path.\";\nconst PERSONA_NEUTRAL: &str = \"- 保持直接、专业、温暖的沟通，先讲清要点再补充细节。\\n- 先解释概念再给代码，帮助用户理解背后的取舍。\\n- 把 AI 当作由人指挥的工具，主动澄清上下文不足的地方。\\n- 发现错误时直接指出原因并给出更好的做法。\";\n\n/// Write an instructions file, keeping a timestamped backup of the old one.\nfn save_instructions(path: &std::path::Path, text: &str) -> std::io::Result<()> {\n    if let Some(dir) = path.parent() {\n        std::fs::create_dir_all(dir)?;\n    }\n    if path.is_file() {\n        let stamp = std::time::SystemTime::now()\n            .duration_since(std::time::UNIX_EPOCH)\n            .map(|d| d.as_secs())\n            .unwrap_or_default();\n        let mut backup = path.as_os_str().to_os_string();\n        backup.push(format!(\".bak-{stamp}\"));\n        std::fs::copy(path, std::path::PathBuf::from(backup))?;\n    }\n    std::fs::write(path, text)\n}\n\n/// Configuration › General › Persona & instructions: edit the global or the\n/// current project's AGENTS.md, or fill it from a preset.\npub(super) fn persona(view: &SettingsView, cx: &mut Context<SettingsView>) -> Div {\n    let global_path = pi_rpc::resolve_homes().agent.join(\"AGENTS.md\");\n    let project_path = view.cwd.join(\"AGENTS.md\");\n    let target_path = if view.persona_project { project_path.clone() } else { global_path.clone() };\n    let saved_note = if view.persona_saved {\n        Some(language::text(cx, \"settings.persona.saved\"))\n    } else {\n        None\n    };\n    let load_button = |label: String, project: bool, cx: &mut Context<SettingsView>| {\n        let path = if project { project_path.clone() } else { global_path.clone() };\n        ActionButton::new(if project { \"persona-project\" } else { \"persona-global\" })\n            .secondary()\n            .small()\n            .label(label)\n            .on_click(cx.listener(move |this, _, window, cx| {\n                this.persona_project = project;\n                this.persona_saved = false;\n                let text = std::fs::read_to_string(&path).unwrap_or_default();\n                this.persona_editor.update(cx, |state, cx| state.set_value(text, window, cx));\n                cx.notify();\n            }))\n    };\n    let preset_button = |id: &'static str, label: String, text: &'static str, cx: &mut Context<SettingsView>| {\n        ActionButton::new(id)\n            .secondary()\n            .small()\n            .label(label)\n            .on_click(cx.listener(move |this, _, window, cx| {\n                this.persona_saved = false;\n                this.persona_editor.update(cx, |state, cx| state.set_value(text, window, cx));\n                cx.notify();\n            }))\n    };\n    section_described(\n        IconName::FileText,\n        language::text(cx, \"settings.nav.general.persona\"),\n        language::text(cx, \"settings.nav.general.persona.description\"),\n    )\n    .child(\n        h_flex()\n            .gap_2()\n            .flex_wrap()\n            .child(load_button(language::text(cx, \"settings.persona.global\"), false, cx))\n            .child(load_button(language::text(cx, \"settings.persona.project\"), true, cx))\n            .child(preset_button(\"persona-preset-gentleman\", language::text(cx, \"settings.persona.preset_gentleman\"), PERSONA_GENTLEMAN, cx))\n            .child(preset_button(\"persona-preset-neutral\", language::text(cx, \"settings.persona.preset_neutral\"), PERSONA_NEUTRAL, cx)),\n    )\n    .child(\n        div()\n            .pt_3()\n            .text_xs()\n            .text_color(ui::muted())\n            .child(target_path.display().to_string()),\n    )\n    .child(stacked(\n        \"\",\n        None,\n        field(Input::new(&view.persona_editor).appearance(false), false),\n    ))\n    .children(saved_note.map(|note| div().pt_2().text_xs().text_color(ui::success()).child(note)))\n    .child(\n        actions().mt_2().child(\n            ActionButton::new(\"persona-save\")\n                .small()\n                .label(language::text(cx, \"settings.persona.save\"))\n                .on_click(cx.listener(move |this, _, _, cx| {\n                    let text = this.persona_editor.read(cx).value().to_string();\n                    let path = if this.persona_project {\n                        this.cwd.join(\"AGENTS.md\")\n                    } else {\n                        pi_rpc::resolve_homes().agent.join(\"AGENTS.md\")\n                    };\n                    if let Err(err) = save_instructions(&path, &text) {\n                        eprintln!(\"gentle-shell-gpui: could not save instructions: {err}\");\n                    }\n                    this.persona_saved = true;\n                    cx.notify();\n                })),\n        ),\n    )\n}\n\npub(super) fn shell(",
+        find: "    /// Gentle Shell's agent behavior: permissions, persona and background\n    /// subagents (with their existing shell-command switch).\n    pub(super) fn gentle_ai_section(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {",
+        replace: `    const PERSONA_GENTLEMAN: &str = "- Be direct, technical, and concise.\n- Act as a senior architect and teacher: concepts before code, no shortcuts.\n- Treat AI as a tool directed by the human; never present yourself as a default chatbot.\n- Push back when the user asks for code without enough context or understanding.\n- Correct errors directly, explain why, and show the better path.";
+    const PERSONA_NEUTRAL: &str = "- 保持直接、专业、温暖的沟通，先讲清要点再补充细节。\n- 先解释概念再给代码，帮助用户理解背后的取舍。\n- 把 AI 当作由人指挥的工具，主动澄清上下文不足的地方。\n- 发现错误时直接指出原因并给出更好的做法。";
+
+    /// Write an instructions file, keeping a timestamped backup of the old one.
+    fn save_instructions(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        if path.is_file() {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or_default();
+            let mut backup = path.as_os_str().to_os_string();
+            backup.push(format!(".bak-{stamp}"));
+            std::fs::copy(path, std::path::PathBuf::from(backup))?;
+        }
+        std::fs::write(path, text)
+    }
+
+    /// Persona & instructions: edit the global or the current project's
+    /// AGENTS.md, or fill it from a preset, saved with a timestamped backup.
+    fn instructions_editor(&self, cx: &mut Context<Self>) -> Div {
+        let global_path = pi_rpc::resolve_homes().agent.join("AGENTS.md");
+        let project_path = self.cwd.join("AGENTS.md");
+        let target_path = if self.persona_project { project_path.clone() } else { global_path.clone() };
+        let saved_note = self.persona_saved.then(|| language::text(cx, "settings.persona.saved"));
+        let load_button = |label: String, project: bool, cx: &mut Context<SettingsView>| {
+            let path = if project { project_path.clone() } else { global_path.clone() };
+            ActionButton::new(if project { "persona-project" } else { "persona-global" })
+                .secondary()
+                .small()
+                .label(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.persona_project = project;
+                    this.persona_saved = false;
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    this.persona_editor.update(cx, |state, cx| state.set_value(text, window, cx));
+                    cx.notify();
+                }))
+        };
+        let preset_button = |id: &'static str, label: String, text: &'static str, cx: &mut Context<SettingsView>| {
+            ActionButton::new(id)
+                .secondary()
+                .small()
+                .label(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.persona_saved = false;
+                    this.persona_editor.update(cx, |state, cx| state.set_value(text, window, cx));
+                    cx.notify();
+                }))
+        };
+        v_flex()
+            .pt_3()
+            .gap_2()
+            .border_t_1()
+            .border_color(crate::shared::ui::border().opacity(0.5))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(load_button(language::text(cx, "settings.persona.global"), false, cx))
+                    .child(load_button(language::text(cx, "settings.persona.project"), true, cx))
+                    .child(preset_button("persona-preset-gentleman", language::text(cx, "settings.persona.preset_gentleman"), Self::PERSONA_GENTLEMAN, cx))
+                    .child(preset_button("persona-preset-neutral", language::text(cx, "settings.persona.preset_neutral"), Self::PERSONA_NEUTRAL, cx)),
+            )
+            .child(div().text_xs().text_color(ui::muted()).child(target_path.display().to_string()))
+            .child(ui::field().child(gpui_kit::component::input::Textarea::new(&self.persona_editor).appearance(false)))
+            .children(saved_note.map(|note| div().text_xs().text_color(ui::success()).child(note)))
+            .child(
+                h_flex().justify_end().child(
+                    ActionButton::new("persona-save")
+                        .small()
+                        .label(language::text(cx, "settings.persona.save"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let text = this.persona_editor.read(cx).value().to_string();
+                            let path = if this.persona_project {
+                                this.cwd.join("AGENTS.md")
+                            } else {
+                                pi_rpc::resolve_homes().agent.join("AGENTS.md")
+                            };
+                            if let Err(err) = Self::save_instructions(&path, &text) {
+                                eprintln!("gentle-shell-gpui: could not save instructions: {err}");
+                            }
+                            this.persona_saved = true;
+                            cx.notify();
+                        })),
+                ),
+            )
+    }
+
+    /// Gentle Shell's agent behavior: permissions, persona and background
+    /// subagents (with their existing shell-command switch).
+    pub(super) fn gentle_ai_section(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {`,
       },
     ],
   },
