@@ -112,7 +112,7 @@ pub fn wheel_down(event: &ScrollEvent, window: &Window) -> f32 {
 /// Ease `handle` one frame toward `smooth`'s target. Returns whether another
 /// frame is owed.
 pub fn step_handle(handle: &ScrollHandle, smooth: &mut Smooth) -> bool {
-    let max = -f32::from(handle.max_offset().y).max(0.);
+    let max = f32::from(handle.max_offset().y).max(0.);
     let (shown, more) = smooth.step(max);
     handle.set_offset(point(px(0.), px(-shown)));
     more
@@ -170,7 +170,7 @@ pub fn wheel_handle(
     if down == 0. {
         return;
     }
-    let max = -f32::from(handle.max_offset().y).max(0.);
+    let max = f32::from(handle.max_offset().y).max(0.);
     if enabled() {
         sync_handle(handle, smooth);
         smooth.wheel(down, max);
