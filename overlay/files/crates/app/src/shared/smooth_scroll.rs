@@ -118,6 +118,13 @@ pub fn wheel_down(event: &ScrollEvent, window: &Window) -> f32 {
 /// Ease `handle` one frame toward `smooth`'s target. Returns whether another
 /// frame is owed.
 pub fn step_handle(handle: &ScrollHandle, smooth: &mut Smooth) -> bool {
+    // Nothing to ease: the offset the area has now (wheel with smooth
+    // scrolling off, keyboard, scrollbar drag) is the truth. Adopt it and
+    // leave the area alone.
+    if !smooth.moving() {
+        sync_handle(handle, smooth);
+        return false;
+    }
     let max = f32::from(handle.max_offset().y).max(0.);
     let (shown, more) = smooth.step(max);
     handle.set_offset(point(px(0.), px(-shown)));
@@ -154,17 +161,20 @@ pub fn wheel_list(state: &ListState, smooth: &mut Smooth, down: f32) {
 /// One frame of the transcript list's eased offset; returns whether another
 /// frame is owed.
 pub fn step_list(state: &ListState, smooth: &mut Smooth) -> bool {
-    // Adopt an offset the list moved to by other means (wheel with smooth
-    // scrolling off, keyboard, scrollbar, a new message): otherwise `shown`
-    // is stale and every frame pulls the list back to it.
-    sync_list(state, smooth);
-    let max = f32::from(state.max_offset_for_scrollbar().y);
-    let before = -f32::from(state.scroll_px_offset_for_scrollbar().y);
-    let (shown, more) = smooth.step(max);
-    let delta = shown - before;
-    if delta != 0. && delta.is_finite() {
-        state.scroll_by(px(delta));
+    // Nothing to ease: the list's own offset (wheel with smooth scrolling
+    // off, keyboard, scrollbar drag, new output) is the truth. A stale
+    // `shown` used to pull the list back to it on every frame, which made
+    // scrolling and the scrollbar dead and bounced the list to the top.
+    if !smooth.moving() {
+        sync_list(state, smooth);
+        return false;
     }
+    let max = f32::from(state.max_offset_for_scrollbar().y);
+    let (shown, more) = smooth.step(max);
+    // Absolute position, not a delta from a re-read offset: the offset the
+    // list reports while it follows its tail is an estimate, and easing
+    // against it threw the list back up when the estimate moved.
+    state.set_offset_from_scrollbar(point(px(0.), px(-shown)));
     more
 }
 
