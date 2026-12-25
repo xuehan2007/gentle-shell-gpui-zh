@@ -4591,5 +4591,14 @@
   "settings.persona.save": "Save instructions",
   "settings.persona.saved": "Saved (a timestamped backup was kept)",
   "settings.persona.preset_gentleman": "Gentleman preset",
-  "settings.persona.preset_neutral": "Neutral preset"
+  "settings.persona.preset_neutral": "Neutral preset",
+  "providers.add.button": "Add custom provider",
+  "providers.add.title": "Add a provider",
+  "providers.add.hint": "Choose an official preset or fill in the fields. Saved to models.json; the API key goes to auth.json.",
+  "providers.add.name": "Provider name",
+  "providers.add.base_url": "Base URL",
+  "providers.add.api_key": "API key",
+  "providers.add.models": "Model IDs (comma separated)",
+  "providers.add.save": "Save provider",
+  "providers.add.back": "Back to providers"
 }

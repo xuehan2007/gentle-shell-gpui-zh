@@ -8,7 +8,7 @@
     "repository": "xuehan2007/gentle-shell-gpui-zh",
     "languageCode": "zh-CN",
     "languageName": "简体中文",
-    "revision": 19
+    "revision": 20
   },
   "versions": {
     "scheme": "patch * 1000 + revision",

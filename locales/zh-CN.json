@@ -4591,5 +4591,14 @@
   "settings.persona.save": "保存指令",
   "settings.persona.saved": "已保存（旧文件已备份为 .bak-时间戳）",
   "settings.persona.preset_gentleman": "Gentleman 预设",
-  "settings.persona.preset_neutral": "中性预设"
+  "settings.persona.preset_neutral": "中性预设",
+  "providers.add.button": "添加自定义供应商",
+  "providers.add.title": "添加供应商",
+  "providers.add.hint": "选择官方预置，或填写各字段。写入 models.json；API Key 写入 auth.json。",
+  "providers.add.name": "供应商标识（英文名）",
+  "providers.add.base_url": "Base URL",
+  "providers.add.api_key": "API Key",
+  "providers.add.models": "模型 ID（逗号分隔）",
+  "providers.add.save": "保存供应商",
+  "providers.add.back": "返回供应商列表"
 }
