@@ -1191,13 +1191,13 @@ pub mod cloudflare {
         Installing,
         Starting,
         Running(String),
+        Exited,
         Failed(String),
     }
 
     pub struct Cloudflare {
         pub settings: Settings,
         pub status: Status,
-        pub public_url: Option<String>,
         store: Option<PathBuf>,
         child: Arc<Mutex<Option<Child>>>,
         task: Option<Task<()>>,
@@ -1231,7 +1231,6 @@ pub mod cloudflare {
         cx.set_global(Cloudflare {
             settings,
             status: Status::Off,
-            public_url: None,
             store,
             child: Arc::new(Mutex::new(None)),
             task: None,
@@ -1377,7 +1376,7 @@ pub mod cloudflare {
         if settings.token.trim().is_empty() {
             command.args(["tunnel", "--url", &format!("http://127.0.0.1:{port}"), "--no-autoupdate"]);
         } else {
-            command.args(["tunnel", "run", "--token", settings.token.trim()]);
+            command.args(["tunnel", "run"]).env("TUNNEL_TOKEN", settings.token.trim());
         }
         command
             .stdin(Stdio::null())
@@ -1399,12 +1398,10 @@ pub mod cloudflare {
         cx.update_global::<Cloudflare, _>(|state, _| {
             *state.child.lock().unwrap() = Some(child);
             state.status = Status::Starting;
-            state.public_url = None;
         });
         cx.refresh_windows();
         if !settings.token.trim().is_empty() && !settings.hostname.trim().is_empty() {
             on_host(settings.hostname.trim().to_ascii_lowercase(), cx);
-            return;
         }
         let (tx, rx) = async_channel::unbounded::<String>();
         if let Some(stderr) = stderr {
@@ -1418,11 +1415,11 @@ pub mod cloudflare {
         }
         let task = cx.spawn(async move |cx| {
             while let Ok(line) = rx.recv().await {
-                if let Some(host) = cloudflare_host(&line) {
+                if settings.token.trim().is_empty() && let Some(host) = cloudflare_host(&line) {
                     cx.update(|cx| on_host(host, cx));
-                    break;
                 }
             }
+            cx.update(|cx| set_status(Status::Exited, cx));
         });
         cx.update_global::<Cloudflare, _>(|state, _| state.task = Some(task));
     }
@@ -1441,24 +1438,25 @@ pub mod cloudflare {
     }
 
     fn on_host(host: String, cx: &mut App) {
-        let prefix = crate::features::remote::get(cx)
-            .and_then(|remote| remote.web().map(|web| web.prefix.clone()))
-            .unwrap_or_default();
-        let url = if prefix.is_empty() {
-            format!("https://{host}/")
-        } else {
-            format!("https://{host}/{prefix}/")
-        };
-        cx.update_global::<Cloudflare, _>(|state, _| {
-            state.status = Status::Running(host.clone());
-            state.public_url = Some(url);
-        });
-        crate::features::remote::set_web_proxy(
-            Some(true),
-            json!({"identityHeader": null, "owner": null, "host": host}),
-            cx,
-        );
-        cx.refresh_windows();
+        // Starting the connector is not consent to enable the phone server.
+        set_status(Status::Running(host), cx);
+    }
+
+    pub fn activate(cx: &mut App) {
+        let Some(Status::Running(host)) = get(cx).map(|s| s.status.clone()) else { return };
+        let Some(web) = super::get(cx).and_then(|remote| remote.web()) else { return };
+        if !web.proxy["identityHeader"].is_null() || !web.proxy["owner"].is_null() { return; }
+        super::set_web_proxy(Some(true), json!({"host":host}), cx);
+    }
+
+    // Derive this on each hosting response, never cache the bearer URL.
+    pub fn public_url(cx: &App) -> Option<String> {
+        let Status::Running(host) = &get(cx)?.status else { return None };
+        let web = super::get(cx)?.web()?;
+        let prefix = &web.prefix;
+        (web.on && web.error.is_none() && web.proxy["host"].as_str() == Some(host.as_str())
+            && prefix.len() == 64 && prefix.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| format!("https://{host}/{prefix}/"))
     }
 
     pub fn stop(cx: &mut App) {
@@ -1468,7 +1466,6 @@ pub mod cloudflare {
         stop_process(cx);
         cx.update_global::<Cloudflare, _>(|state, _| {
             state.status = Status::Off;
-            state.public_url = None;
         });
         crate::features::remote::set_web_proxy(
             Some(false),
@@ -1611,7 +1608,10 @@ pub mod cloudflare {
         };
         let enabled = state.settings.enabled;
         let status = state.status.clone();
-        let public_url = state.public_url.clone();
+        let public_url = remote::cloudflare::public_url(cx);
+        let web = remote::get(cx).and_then(|remote| remote.web());
+        let port = web.map_or(47472, |w| w.port);
+        let can_activate = web.is_some_and(|w| w.proxy["identityHeader"].is_null() && w.proxy["owner"].is_null());
         let switch = cx.listener(|_, index: &usize, _, cx| {
             remote::cloudflare::set_enabled(*index == 1, cx);
             cx.notify();
@@ -1669,7 +1669,10 @@ pub mod cloudflare {
             remote::cloudflare::Status::Running(url) => section.child(status_line(
                 IconName::CircleCheck,
                 ui::success(),
-                language::text(cx, "settings.remote.cloudflare.running").replace("{}", url),
+                language::text(cx, "settings.remote.cloudflare.process").replace("{}", url),
+            )),
+            remote::cloudflare::Status::Exited => section.child(error_notice(
+                language::text(cx, "settings.remote.cloudflare.exited"),
             )),
             remote::cloudflare::Status::Failed(error) => section.child(error_notice(
                 language::text(cx, "settings.remote.cloudflare.failed").replace("{}", error),
@@ -1757,6 +1760,13 @@ pub mod cloudflare {
                         ),
                 )
             }
+            None if matches!(status, remote::cloudflare::Status::Running(_)) => section
+                .child(div().text_xs().text_color(ui::muted()).child(
+                    language::text(cx, "settings.remote.cloudflare.pending").replace("{}", &port.to_string())))
+                .when(can_activate, |section| section.child(
+                    Button::new("activate-cloudflare-phone").small()
+                        .label(language::text(cx, "settings.remote.cloudflare.activate"))
+                        .on_click(|_, _, cx| remote::cloudflare::activate(cx)))),
             None => section,
         };
         section.child(
@@ -1796,6 +1806,10 @@ pub mod cloudflare {
   "settings.remote.web.switch": "Phone access",`,
         replace: `  "settings.remote.tailnet.not_listening": "Not listening on the tailnet: {}",
   "settings.remote.cloudflare.section": "Cloudflare Tunnel",
+  "settings.remote.cloudflare.pending": "No link yet. Enable phone access on this host. For a named tunnel, point Cloudflare to http://127.0.0.1:{} and keep the public Host header. Keep the QR code private.",
+  "settings.remote.cloudflare.activate": "Enable phone access for this tunnel",
+  "settings.remote.cloudflare.process": "Tunnel process started for {} (public connection not verified)",
+  "settings.remote.cloudflare.exited": "The tunnel process exited. Check the hostname and token.",
   "settings.remote.cloudflare.switch": "Tunnel",
   "settings.remote.cloudflare.hostname": "Public hostname",
   "settings.remote.cloudflare.hostname_placeholder": "shell.example.com",

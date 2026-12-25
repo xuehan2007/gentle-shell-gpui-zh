@@ -1,4 +1,8 @@
 {
+  "settings.remote.cloudflare.pending": "暂无链接。请在主机上开启手机访问。命名隧道的回源地址为 http://127.0.0.1:{}，保留公网 Host 请求头。二维码含访问密钥，请勿分享。",
+  "settings.remote.cloudflare.activate": "为此隧道开启手机访问",
+  "settings.remote.cloudflare.process": "{} 的隧道进程已启动（尚未验证公网连接）",
+  "settings.remote.cloudflare.exited": "隧道进程已退出，请检查域名和令牌。",
   "shortcut.delete_selection_alternative": "删除选中内容（备用）",
   "shortcut.open": "打开",
   "shortcut.open_to_side": "在侧边打开",
