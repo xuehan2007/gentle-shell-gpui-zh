@@ -63,3 +63,17 @@ Actions 手动运行 `Build and release (Windows)`，`publish=false` 只产生 a
 ## 许可与归属
 
 本仓库翻译和补丁以 MIT 许可发布，见 LICENSE。原应用及第三方代码的归属、许可和商标以精确上游源码为准；构建保留上游 CREDITS、关于页面及第三方许可内容。本项目是非官方中文适配，不代表上游团队。
+
+## 固定注入与内存占用（实测，2026-12）
+
+后端是 gentle-Pig 组合包（`gentle-Pig.exe`，6 个融合 Go 扩展 + PiG 内置）：
+
+| 项 | 数值 |
+| --- | --- |
+| 固定注入（系统提示 6,793 字符 + 16 个工具定义 13,869 字符） | 约 **5,900 token**（含 codemode，供 MCP/engram 使用） |
+| 不含 codemode | 约 5,570 token |
+| 再加 `AGENTS.md`（约 5.5 KB） | 实际每轮约 **7,500–8,000 token** |
+| `gentle-Pig.exe` 内存 | 约 **165 MB**（GOGC=20、GOMEMLIMIT=100MiB） |
+| `gentle-shell-gpui.exe` / 两个 server / engram | 约 268 / 31 / 21 MB，合计约 505 MB |
+
+组合包仓库：https://github.com/xuehan2007/gentle-Pig
