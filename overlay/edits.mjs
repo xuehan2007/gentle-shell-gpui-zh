@@ -1330,7 +1330,7 @@ pub mod cloudflare {
                         .build()
                         .into();
                     let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
-                    let bytes = response.body_mut().read_to_vec().map_err(|e| e.to_string())?;
+                    let bytes = response.body_mut().with_config().limit(300 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())?;
                     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
                     #[cfg(unix)]
                     {
