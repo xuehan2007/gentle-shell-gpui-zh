@@ -2685,6 +2685,29 @@ mod tests {`,
       { find: "  \"settings.nav.general.feedback.description\": \"Send a report with what helps fix it\",", replace: "  \"settings.nav.general.feedback.description\": \"Send a report with what helps fix it\",\n  \"settings.nav.general.tray\": \"Tray\",\n  \"settings.nav.general.tray.description\": \"Keep the app in the system tray when the window closes, and show it or quit from the tray menu\",\n  \"settings.tray.close_to_tray\": \"Close the window to the tray\",\n  \"settings.tray.close_to_tray.hint\": \"With this on, X hides the window and the app keeps running. Right-click the tray icon to show the window again or quit.\"," },
     ],
   },
+  {
+    file: "crates/app/src/features/backend/mod.rs",
+    what: "A dataDir in the app settings becomes the backend's PIG_HOME and PIG_CODING_AGENT_DIR",
+    edits: [
+      { find: "    let Some(mut launch) = choice.launch(&folder) else {\n        let mut spec = pi_rpc::resolve_backend(cwd)?;\n        spec.env\n            .extend(env.iter().map(|(k, v)| (k.clone(), v.into())));", replace: "    let Some(mut launch) = choice.launch(&folder) else {\n        let mut spec = pi_rpc::resolve_backend(cwd)?;\n        // A data folder set in settings.json (dataDir): the backend keeps its\n        // config root and agent directory under it.\n        if let Some(dir) = crate::shared::themes::store_path()\n            .and_then(|path| crate::shared::themes::read_key(&path, \"dataDir\"))\n            .and_then(|value| value.as_str().map(str::to_owned))\n            .filter(|dir| !dir.trim().is_empty())\n        {\n            let root = std::path::PathBuf::from(dir.trim());\n            spec.env.push((\"PIG_HOME\".into(), root.join(\"pig-home\").into_os_string()));\n            spec.env\n                .push((\"PIG_CODING_AGENT_DIR\".into(), root.join(\"agent\").into_os_string()));\n        }\n        spec.env\n            .extend(env.iter().map(|(k, v)| (k.clone(), v.into())));" },
+    ],
+  },
+  {
+    file: "crates/app/src/features/session/view.rs",
+    what: "Notice card icon centred; the Aborted stop reason localized",
+    edits: [
+      { find: "        .items_start()\n        .gap_2()\n        .px_3()\n        .py_2()", replace: "        .items_center()\n        .gap_2()\n        .px_3()\n        .py_2()" },
+      { find: "        .child(\n            div()\n                .pt(px(2.))\n                .child(Icon::new(icon).xsmall().text_color(color)),\n        )", replace: "        .child(Icon::new(icon).xsmall().text_color(color))" },
+      { find: "                if let Some(error) = error {\n                    column = column.child(\n                        self.expired_login_card(ix, error, cx)\n                            .unwrap_or_else(|| notice_card(NoticeLevel::Error, error)),\n                    );\n                }", replace: "                if let Some(error) = error {\n                    // The transcript keeps Pi's English stop reason; the card speaks the app's language.\n                    let localized = if error == \"Aborted\" {\n                        language::text(cx, \"session.view.aborted\")\n                    } else {\n                        error.clone()\n                    };\n                    column = column.child(\n                        self.expired_login_card(ix, error, cx)\n                            .unwrap_or_else(|| notice_card(NoticeLevel::Error, &localized)),\n                    );\n                }" },
+    ],
+  },
+  {
+    file: "crates/core/locales/en.json",
+    what: "English key for the localized Aborted stop reason",
+    edits: [
+      { find: "  \"session.view.click_to_collapse\": \"Click to collapse\",", replace: "  \"session.view.aborted\": \"Aborted\",\n  \"session.view.click_to_collapse\": \"Click to collapse\"," },
+    ],
+  },
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.

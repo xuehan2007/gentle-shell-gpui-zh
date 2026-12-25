@@ -1076,6 +1076,7 @@
   "session.steps.tool.other": "Used {} tools",
   "session.steps.web.one": "Fetched {} page",
   "session.steps.web.other": "Fetched {} pages",
+  "session.view.aborted": "Aborted",
   "session.view.click_to_collapse": "Click to collapse",
   "session.view.click_to_expand": "Click to expand",
   "session.view.close_tab": "Close tab",

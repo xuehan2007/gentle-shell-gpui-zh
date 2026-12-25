@@ -570,5 +570,6 @@
   "settings.nav.general.tray": "托盘",
   "settings.nav.general.tray.description": "关闭窗口时让程序留在系统托盘，可从托盘菜单重新显示或退出",
   "settings.tray.close_to_tray": "关闭窗口时最小化到托盘",
-  "settings.tray.close_to_tray.hint": "开启后点 X 只会隐藏窗口，程序继续在后台运行；右键托盘图标可以重新显示窗口或退出。"
+  "settings.tray.close_to_tray.hint": "开启后点 X 只会隐藏窗口，程序继续在后台运行；右键托盘图标可以重新显示窗口或退出。",
+  "session.view.aborted": "已中止"
 }

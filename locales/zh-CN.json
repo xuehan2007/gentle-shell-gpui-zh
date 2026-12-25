@@ -1076,6 +1076,7 @@
   "session.steps.tool.other": "使用了 {} 个工具",
   "session.steps.web.one": "抓取了 {} 个页面",
   "session.steps.web.other": "抓取了 {} 个页面",
+  "session.view.aborted": "已中止",
   "session.view.click_to_collapse": "点击折叠",
   "session.view.click_to_expand": "点击展开",
   "session.view.close_tab": "关闭标签页",
