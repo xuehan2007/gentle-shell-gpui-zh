@@ -103,7 +103,7 @@ jobs:
           $server = "$env:SRC/target/x86_64-pc-windows-msvc/dist/gentle-shell-server.exe"
           foreach ($path in @($exe, $server)) {
             if (-not (Test-Path $path)) { throw "Missing $path" }
-            & "$env:SRC/packaging/windows/check-runtime.ps1" -Exe $path
+            & "$env:SRC/packaging/windows/check-runtime.ps1" -Exe $path -Version $env:VERSION
           }
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path $exe, $server -DestinationPath "dist/gentle-shell-gpui-$env:VERSION-windows-x86_64.zip"
