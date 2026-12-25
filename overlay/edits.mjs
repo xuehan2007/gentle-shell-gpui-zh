@@ -9,6 +9,7 @@
 import { SMOOTH_EDITS } from "./smooth-edits.mjs";
 import { FOLLOWUP_EDITS } from "./followup-edits.mjs";
 import { DEFAULT_MODEL_EDITS } from "./default-model-edits.mjs";
+import { MORE_EDITS } from "./more-edits.mjs";
 
 export const EDITS = [
   {
@@ -3022,6 +3023,7 @@ pub struct AnswerStats {
   ...SMOOTH_EDITS,
   ...FOLLOWUP_EDITS,
   ...DEFAULT_MODEL_EDITS,
+  ...MORE_EDITS,
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.

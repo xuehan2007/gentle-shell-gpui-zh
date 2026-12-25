@@ -4576,5 +4576,8 @@
   "session.composer.remove_pasted": "Remove pasted text {}",
   "settings.models.default_model_choose": "Choose a model",
   "settings.models.default_model_close": "Close the list",
-  "settings.models.default_model_search": "Search models…"
+  "settings.models.default_model_search": "Search models…",
+  "settings.models.providers.add_custom": "Add a provider",
+  "settings.models.providers.add_custom_hint": "Pick an official preset or fill the form: name, base URL, API key and model ids. Saved to models.json; the key goes to auth.json.",
+  "settings.models.providers.save": "Save provider"
 }

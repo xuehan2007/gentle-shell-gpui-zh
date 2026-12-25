@@ -298,5 +298,8 @@
   "settings.devices.ios_needs_xcode": "请安装 Xcode 以使用 iOS 模拟器。",
   "settings.models.default_model_choose": "选择模型",
   "settings.models.default_model_close": "收起列表",
-  "settings.models.default_model_search": "搜索模型…"
+  "settings.models.default_model_search": "搜索模型…",
+  "settings.models.providers.add_custom": "添加供应商",
+  "settings.models.providers.add_custom_hint": "点官方预置，或填写名称、Base URL、API Key 和模型 ID（逗号分隔）。写入 models.json，密钥写入 auth.json。",
+  "settings.models.providers.save": "保存供应商"
 }
