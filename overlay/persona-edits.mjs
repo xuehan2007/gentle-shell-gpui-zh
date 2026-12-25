@@ -69,14 +69,5 @@ export const PERSONA_EDITS = [
       },
     ],
   },
-  {
-    file: "crates/app/src/features/backend/mod.rs",
-    what: "Append permission-mode rules to the backend system prompt at launch",
-    edits: [
-      {
-        find: "            spec.env.push((\n                crate::platform::instance::AGENT_ENV.into(),\n                record.into_os_string(),\n            ));\n        }\n        return Ok(spec);",
-        replace: "            spec.env.push((\n                crate::platform::instance::AGENT_ENV.into(),\n                record.into_os_string(),\n            ));\n        }\n        let mode = crate::shared::gentle_state::read_default_mode(&pi_rpc::resolve_homes().config)\n            .unwrap_or(gentle_core::gentle_state::PermissionMode::Normal);\n        let rules = match mode {\n            gentle_core::gentle_state::PermissionMode::Normal => \"Permission mode: Normal. Before writing files or running shell commands, explain what you will do and wait for the user's confirmation.\",\n            gentle_core::gentle_state::PermissionMode::Auto => \"Permission mode: Auto. Run safe read-only actions freely; explain and ask before writing files or running commands with side effects.\",\n            gentle_core::gentle_state::PermissionMode::Yolo => \"Permission mode: YOLO. You may write files and run shell commands directly without asking first; avoid destructive or irreversible actions.\",\n            gentle_core::gentle_state::PermissionMode::SuperYolo => \"Permission mode: Super YOLO. You are fully permitted to write files and run any command directly without confirmation.\",\n        };\n        spec.args.push(\"--append-system-prompt\".into());\n        spec.args.push(rules.into());\n        return Ok(spec);",
-      },
-    ],
-  },
+
 ];
