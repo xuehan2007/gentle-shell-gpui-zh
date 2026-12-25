@@ -7,6 +7,7 @@
 // the anchor, the edit fails loudly instead of silently doing nothing.
 
 import { SMOOTH_EDITS } from "./smooth-edits.mjs";
+import { FOLLOWUP_EDITS } from "./followup-edits.mjs";
 
 export const EDITS = [
   {
@@ -3018,6 +3019,7 @@ pub struct AnswerStats {
     ],
   },
   ...SMOOTH_EDITS,
+  ...FOLLOWUP_EDITS,
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.
