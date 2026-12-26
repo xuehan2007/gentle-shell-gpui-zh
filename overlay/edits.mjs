@@ -22,6 +22,7 @@ import { R24_EDITS } from "./r24-lan.mjs";
 import { R25_EDITS } from "./r25-persona-box.mjs";
 import { R26_EDITS } from "./r26-pickers.mjs";
 import { R27_EDITS } from "./r27-provider-ui.mjs";
+import { R28_EDITS } from "./r28.mjs";
 
 export const EDITS = [
   {
@@ -3070,6 +3071,7 @@ pub struct AnswerStats {
   },
 
   ...R27_EDITS,
+  ...R28_EDITS,
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.

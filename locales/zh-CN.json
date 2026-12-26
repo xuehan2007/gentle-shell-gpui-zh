@@ -4605,5 +4605,6 @@
   "settings.remote.cloudflare.checking": "正在测试公网链接…",
   "settings.remote.cloudflare.check_ok": "公网链接可用（HTTP {}）。",
   "settings.remote.cloudflare.check_bad": "链接返回 HTTP {}。Named Tunnel 请在 Cloudflare 把回源服务指向手机访问端口（如 47472）。",
-  "settings.remote.cloudflare.check_failed": "无法连接公网链接：{}"
+  "settings.remote.cloudflare.check_failed": "无法连接公网链接：{}",
+  "memory.disabled.note": "记忆已关闭。打开面板标题栏的开关即可重新使用 Engram。"
 }

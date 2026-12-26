@@ -249,5 +249,6 @@
   "profiles.refresh": "重新读取 Profiles、agent 与固定",
   "profiles.retry": "重试",
   "profiles.row.review_role": "评审角色",
-  "profiles.row.set": "设置"
+  "profiles.row.set": "设置",
+  "memory.disabled.note": "记忆已关闭。打开面板标题栏的开关即可重新使用 Engram。"
 }
