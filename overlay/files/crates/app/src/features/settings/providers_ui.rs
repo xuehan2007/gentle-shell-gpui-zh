@@ -116,7 +116,46 @@ fn parse_model_ids(value: &serde_json::Value) -> Vec<String> {
     ids
 }
 
-fn fetch_models(api: &str, base: &str, key: &str) -> Result<Vec<String>, String> {
+fn parse_headers(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for part in text.split([';', '\n']) {
+        let Some((key, value)) = part.split_once(':') else { continue };
+        let key = key.trim();
+        let value = value.trim();
+        if !key.is_empty() && !value.is_empty() {
+            out.push((key.to_string(), value.to_string()));
+        }
+    }
+    out
+}
+
+fn parse_endpoints(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in text.split([',', '\n']) {
+        let url = trim_base(part);
+        if !url.is_empty() && !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    out
+}
+
+fn candidate_bases(base: &str, endpoints: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let base = trim_base(base);
+    if !base.is_empty() {
+        out.push(base);
+    }
+    for endpoint in endpoints.iter().take(6) {
+        let url = trim_base(endpoint);
+        if !url.is_empty() && !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    out
+}
+
+fn fetch_models(api: &str, base: &str, key: &str, headers: &[(String, String)]) -> Result<Vec<String>, String> {
     let base = trim_base(base);
     let mut url = format!("{base}/models");
     match api {
@@ -131,6 +170,9 @@ fn fetch_models(api: &str, base: &str, key: &str) -> Result<Vec<String>, String>
     let mut request = http_agent()
         .get(&url)
         .header("Accept", "application/json");
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
     match api {
         "anthropic-messages" => {
             if !key.trim().is_empty() {
@@ -160,18 +202,48 @@ fn fetch_models(api: &str, base: &str, key: &str) -> Result<Vec<String>, String>
     Ok(ids)
 }
 
-fn detect_protocol(base: &str, key: &str) -> Result<(String, Vec<String>), String> {
+fn fetch_models_any(
+    api: &str,
+    base: &str,
+    key: &str,
+    headers: &[(String, String)],
+    endpoints: &[String],
+) -> Result<(String, Vec<String>), String> {
     let mut last = String::new();
-    for (api, _) in PROTOCOLS {
-        match fetch_models(api, base, key) {
-            Ok(ids) => return Ok((api.to_string(), ids)),
-            Err(err) => last = format!("{api}: {err}"),
+    for candidate in candidate_bases(base, endpoints) {
+        match fetch_models(api, &candidate, key, headers) {
+            Ok(ids) => return Ok((candidate, ids)),
+            Err(err) => last = format!("{candidate}: {err}"),
         }
     }
     Err(last)
 }
 
-fn test_model(api: &str, base: &str, key: &str, model: &str) -> Result<String, String> {
+fn detect_protocol(
+    base: &str,
+    key: &str,
+    headers: &[(String, String)],
+    endpoints: &[String],
+) -> Result<(String, String, Vec<String>), String> {
+    let mut last = String::new();
+    for candidate in candidate_bases(base, endpoints) {
+        for (api, _) in PROTOCOLS {
+            match fetch_models(api, &candidate, key, headers) {
+                Ok(ids) => return Ok((api.to_string(), candidate, ids)),
+                Err(err) => last = format!("{api}: {err}"),
+            }
+        }
+    }
+    Err(last)
+}
+
+fn test_model(
+    api: &str,
+    base: &str,
+    key: &str,
+    headers: &[(String, String)],
+    model: &str,
+) -> Result<String, String> {
     let base = trim_base(base);
     let agent = http_agent();
     let (url, body) = match api {
@@ -220,6 +292,9 @@ fn test_model(api: &str, base: &str, key: &str, model: &str) -> Result<String, S
         .post(&url)
         .header("Content-Type", "application/json")
         .header("Accept", "application/json");
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
     match api {
         "anthropic-messages" => {
             if !key.trim().is_empty() {
@@ -246,14 +321,61 @@ fn test_model(api: &str, base: &str, key: &str, model: &str) -> Result<String, S
     }
 }
 
-fn provider_rows_ext(agent: &std::path::Path) -> Vec<(String, String, String, usize)> {
+fn test_model_any(
+    api: &str,
+    base: &str,
+    key: &str,
+    headers: &[(String, String)],
+    endpoints: &[String],
+    model: &str,
+) -> Result<(String, String), String> {
+    let mut last = String::new();
+    for candidate in candidate_bases(base, endpoints) {
+        match test_model(api, &candidate, key, headers, model) {
+            Ok(model) => return Ok((candidate, model)),
+            Err(err) => last = format!("{candidate}: {err}"),
+        }
+    }
+    Err(last)
+}
+
+fn test_all_models(
+    api: &str,
+    base: &str,
+    key: &str,
+    headers: &[(String, String)],
+    endpoints: &[String],
+    models: &[String],
+) -> Vec<(String, Result<String, String>)> {
+    let mut working_base = trim_base(base);
+    let mut out = Vec::new();
+    for model in models.iter().take(32) {
+        let mut result = test_model(api, &working_base, key, headers, model);
+        if result.is_err() {
+            for candidate in candidate_bases(base, endpoints) {
+                if candidate == working_base {
+                    continue;
+                }
+                if let Ok(ok) = test_model(api, &candidate, key, headers, model) {
+                    working_base = candidate;
+                    result = Ok(ok);
+                    break;
+                }
+            }
+        }
+        out.push((model.clone(), result));
+    }
+    out
+}
+
+fn provider_rows_ext(agent: &std::path::Path) -> Vec<(String, String, String, usize, Option<String>)> {
     let Ok(text) = std::fs::read_to_string(agent.join("models.json")) else {
         return Vec::new();
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
         return Vec::new();
     };
-    let mut rows: Vec<(String, String, String, usize)> = value["providers"]
+    let mut rows: Vec<(String, String, String, usize, Option<String>)> = value["providers"]
         .as_object()
         .into_iter()
         .flatten()
@@ -263,6 +385,7 @@ fn provider_rows_ext(agent: &std::path::Path) -> Vec<(String, String, String, us
                 config["baseUrl"].as_str().unwrap_or_default().to_string(),
                 config["api"].as_str().unwrap_or_default().to_string(),
                 config["models"].as_array().map_or(0, |m| m.len()),
+                config["icon"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
             )
         })
         .collect();
@@ -277,6 +400,11 @@ fn save_provider_entry(
     base_url: &str,
     api_key: &str,
     models: &str,
+    icon: Option<&str>,
+    context_window: &str,
+    max_tokens: &str,
+    headers: &str,
+    endpoints: &str,
 ) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() {
@@ -294,6 +422,40 @@ fn save_provider_entry(
         .collect();
     if model_ids.is_empty() {
         return Err("at least one model id is required".into());
+    }
+    let context_window: u64 = context_window.trim().parse().ok().filter(|n| *n > 0).unwrap_or(128000);
+    let max_tokens: u64 = max_tokens.trim().parse().ok().filter(|n| *n > 0).unwrap_or(16384);
+    let header_pairs = parse_headers(headers);
+    let endpoint_list: Vec<String> = parse_endpoints(endpoints)
+        .into_iter()
+        .filter(|url| url != base_url)
+        .take(6)
+        .collect();
+    let mut icon_value: Option<String> = None;
+    if let Some(raw) = icon.map(str::trim).filter(|s| !s.is_empty()) {
+        let src = std::path::PathBuf::from(raw);
+        if !src.is_file() {
+            return Err("icon file not found".into());
+        }
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("png")
+            .to_ascii_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg") {
+            return Err("icon must be png, jpg, webp or svg".into());
+        }
+        let safe: String = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let dir = agent.join("provider-icons");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("could not create provider-icons: {e}"))?;
+        let dst = dir.join(format!("{safe}.{ext}"));
+        if src != dst {
+            std::fs::copy(&src, &dst).map_err(|e| format!("could not copy icon: {e}"))?;
+        }
+        icon_value = Some(dst.to_string_lossy().to_string());
     }
     let read_object = |path: &std::path::Path| -> serde_json::Map<String, serde_json::Value> {
         std::fs::read_to_string(path)
@@ -315,15 +477,15 @@ fn save_provider_entry(
         .entry("providers".to_string())
         .or_insert_with(|| serde_json::json!({}));
     if let Some(providers) = providers.as_object_mut() {
-        let existing: Vec<serde_json::Value> = providers
-            .get(name)
-            .and_then(|entry| entry["models"].as_array())
-            .cloned()
-            .unwrap_or_default();
+        let previous = providers.get(name).cloned().unwrap_or_default();
+        if icon_value.is_none() {
+            icon_value = previous["icon"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+        }
+        let existing: Vec<serde_json::Value> = previous["models"].as_array().cloned().unwrap_or_default();
         let models: Vec<serde_json::Value> = model_ids
             .iter()
             .map(|id| {
-                existing
+                let mut model = existing
                     .iter()
                     .find(|model| model["id"].as_str() == Some(id.as_str()))
                     .cloned()
@@ -331,11 +493,14 @@ fn save_provider_entry(
                         serde_json::json!({
                             "id": id,
                             "name": id,
-                            "input": ["text", "image"],
-                            "contextWindow": 128000,
-                            "maxTokens": 16384
+                            "input": ["text", "image"]
                         })
-                    })
+                    });
+                if let Some(object) = model.as_object_mut() {
+                    object.insert("contextWindow".into(), serde_json::json!(context_window));
+                    object.insert("maxTokens".into(), serde_json::json!(max_tokens));
+                }
+                model
             })
             .collect();
         let mut entry = serde_json::json!({
@@ -345,6 +510,19 @@ fn save_provider_entry(
         });
         if !api_key.trim().is_empty() {
             entry["apiKey"] = serde_json::Value::String(api_key.trim().into());
+        }
+        if let Some(icon) = &icon_value {
+            entry["icon"] = serde_json::Value::String(icon.clone());
+        }
+        if !header_pairs.is_empty() {
+            let mut map = serde_json::Map::new();
+            for (key, value) in &header_pairs {
+                map.insert(key.clone(), serde_json::Value::String(value.clone()));
+            }
+            entry["headers"] = serde_json::Value::Object(map);
+        }
+        if !endpoint_list.is_empty() {
+            entry["endpoints"] = serde_json::json!(endpoint_list);
         }
         providers.insert(name.to_string(), entry);
     }
@@ -369,12 +547,20 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn provider_inputs(&self, cx: &App) -> (String, String, Vec<(String, String)>, Vec<String>) {
+        (
+            self.provider_base_url.read(cx).value().trim().to_string(),
+            self.provider_api_key.read(cx).value().trim().to_string(),
+            parse_headers(self.provider_headers.read(cx).value().as_ref()),
+            parse_endpoints(self.provider_endpoints.read(cx).value().as_ref()),
+        )
+    }
+
     fn provider_detect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.provider_busy.is_some() {
             return;
         }
-        let base = self.provider_base_url.read(cx).value().trim().to_string();
-        let key = self.provider_api_key.read(cx).value().trim().to_string();
+        let (base, key, headers, endpoints) = self.provider_inputs(cx);
         if base.is_empty() {
             self.provider_notice = Some((false, language::text(cx, "providers.check.need_url")));
             cx.notify();
@@ -383,19 +569,24 @@ impl SettingsView {
         self.provider_busy = Some(language::text(cx, "providers.check.busy.detect"));
         self.provider_notice = None;
         cx.notify();
-        let work = cx
-            .background_executor()
-            .spawn(async move { detect_protocol(&base, &key) });
+        let work = cx.background_executor().spawn(async move {
+            detect_protocol(&base, &key, &headers, &endpoints)
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.provider_busy = None;
                 match result {
-                    Ok((api, ids)) => {
+                    Ok((api, working_base, ids)) => {
                         this.provider_api = api.clone();
                         this.provider_models.update(cx, |state, cx| {
                             state.set_value(ids.join(", "), window, cx);
                         });
+                        if working_base != trim_base(&this.provider_base_url.read(cx).value()) {
+                            this.provider_base_url.update(cx, |state, cx| {
+                                state.set_value(working_base, window, cx);
+                            });
+                        }
                         let label = protocol_label(cx, &api);
                         let text = language::text(cx, "providers.check.detected")
                             .replacen("{}", &label, 1)
@@ -405,8 +596,7 @@ impl SettingsView {
                     Err(err) => {
                         this.provider_notice = Some((
                             false,
-                            language::text(cx, "providers.check.failed")
-                                .replace("{}", &err),
+                            language::text(cx, "providers.check.failed").replace("{}", &err),
                         ));
                     }
                 }
@@ -421,8 +611,7 @@ impl SettingsView {
             return;
         }
         let api = self.provider_api.clone();
-        let base = self.provider_base_url.read(cx).value().trim().to_string();
-        let key = self.provider_api_key.read(cx).value().trim().to_string();
+        let (base, key, headers, endpoints) = self.provider_inputs(cx);
         if base.is_empty() {
             self.provider_notice = Some((false, language::text(cx, "providers.check.need_url")));
             cx.notify();
@@ -432,17 +621,22 @@ impl SettingsView {
         self.provider_notice = None;
         cx.notify();
         let work = cx.background_executor().spawn(async move {
-            fetch_models(&api, &base, &key)
+            fetch_models_any(&api, &base, &key, &headers, &endpoints)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.provider_busy = None;
                 match result {
-                    Ok(ids) => {
+                    Ok((working_base, ids)) => {
                         this.provider_models.update(cx, |state, cx| {
                             state.set_value(ids.join(", "), window, cx);
                         });
+                        if working_base != trim_base(&this.provider_base_url.read(cx).value()) {
+                            this.provider_base_url.update(cx, |state, cx| {
+                                state.set_value(working_base, window, cx);
+                            });
+                        }
                         let text = language::text(cx, "providers.check.fetched")
                             .replace("{}", &ids.len().to_string());
                         this.provider_notice = Some((true, text));
@@ -450,8 +644,7 @@ impl SettingsView {
                     Err(err) => {
                         this.provider_notice = Some((
                             false,
-                            language::text(cx, "providers.check.failed")
-                                .replace("{}", &err),
+                            language::text(cx, "providers.check.failed").replace("{}", &err),
                         ));
                     }
                 }
@@ -466,8 +659,7 @@ impl SettingsView {
             return;
         }
         let api = self.provider_api.clone();
-        let base = self.provider_base_url.read(cx).value().trim().to_string();
-        let key = self.provider_api_key.read(cx).value().trim().to_string();
+        let (base, key, headers, endpoints) = self.provider_inputs(cx);
         let model = self
             .provider_models
             .read(cx)
@@ -491,26 +683,108 @@ impl SettingsView {
         self.provider_notice = None;
         cx.notify();
         let work = cx.background_executor().spawn(async move {
-            test_model(&api, &base, &key, &model)
+            test_model_any(&api, &base, &key, &headers, &endpoints, &model)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, _, cx| {
                 this.provider_busy = None;
                 match result {
-                    Ok(model) => {
-                        let text = language::text(cx, "providers.check.ok")
-                            .replace("{}", &model);
+                    Ok((_, model)) => {
+                        let text = language::text(cx, "providers.check.ok").replace("{}", &model);
                         this.provider_notice = Some((true, text));
                     }
                     Err(err) => {
                         this.provider_notice = Some((
                             false,
-                            language::text(cx, "providers.check.failed")
-                                .replace("{}", &err),
+                            language::text(cx, "providers.check.failed").replace("{}", &err),
                         ));
                     }
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn provider_test_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.provider_busy.is_some() {
+            return;
+        }
+        let api = self.provider_api.clone();
+        let (base, key, headers, endpoints) = self.provider_inputs(cx);
+        let models: Vec<String> = self
+            .provider_models
+            .read(cx)
+            .value()
+            .split(',')
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty())
+            .take(32)
+            .collect();
+        if base.is_empty() {
+            self.provider_notice = Some((false, language::text(cx, "providers.check.need_url")));
+            cx.notify();
+            return;
+        }
+        if models.is_empty() {
+            self.provider_notice = Some((false, language::text(cx, "providers.check.need_models")));
+            cx.notify();
+            return;
+        }
+        self.provider_busy = Some(language::text(cx, "providers.check.busy.test_all"));
+        self.provider_notice = None;
+        cx.notify();
+        let work = cx.background_executor().spawn(async move {
+            test_all_models(&api, &base, &key, &headers, &endpoints, &models)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let results = work.await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                this.provider_busy = None;
+                let passed = results.iter().filter(|(_, r)| r.is_ok()).count();
+                let failed = results.len().saturating_sub(passed);
+                let summary = language::text(cx, "providers.check.test_all_result")
+                    .replacen("{}", &passed.to_string(), 1)
+                    .replacen("{}", &failed.to_string(), 1);
+                let details: Vec<String> = results
+                    .iter()
+                    .map(|(model, result)| match result {
+                        Ok(_) => format!("{model} ✓"),
+                        Err(err) => format!("{model} ✗ {}", brief(err)),
+                    })
+                    .collect();
+                let text = if details.is_empty() {
+                    summary
+                } else {
+                    format!("{summary}: {}", brief(&details.join(" · ")))
+                };
+                this.provider_notice = Some((failed == 0, text));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn provider_pick_icon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = language::text(cx, "providers.icon.choose");
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let text = path.to_string_lossy().to_string();
+            let _ = this.update(cx, |this, cx| {
+                this.provider_icon = Some(text);
+                this.provider_notice = None;
                 cx.notify();
             });
         })
@@ -523,12 +797,31 @@ impl SettingsView {
         let key = self.provider_api_key.read(cx).value().trim().to_string();
         let models = self.provider_models.read(cx).value().trim().to_string();
         let api = self.provider_api.clone();
+        let icon = self.provider_icon.clone();
+        let context_window = self.provider_context_window.read(cx).value().to_string();
+        let max_tokens = self.provider_max_tokens.read(cx).value().to_string();
+        let headers = self.provider_headers.read(cx).value().to_string();
+        let endpoints = self.provider_endpoints.read(cx).value().to_string();
         let agent = pi_rpc::this_computer_homes().agent;
-        match save_provider_entry(&agent, &name, &api, &url, &key, &models) {
+        match save_provider_entry(
+            &agent,
+            &name,
+            &api,
+            &url,
+            &key,
+            &models,
+            icon.as_deref(),
+            &context_window,
+            &max_tokens,
+            &headers,
+            &endpoints,
+        ) {
             Ok(()) => {
                 self.provider_form_open = false;
                 self.provider_notice = None;
                 self.provider_busy = None;
+                self.provider_icon = None;
+                self.provider_advanced_open = false;
                 self.reload(cx);
                 cx.notify();
             }
@@ -555,10 +848,16 @@ pub(super) fn providers_section(
     let url_input = view.provider_base_url.clone();
     let key_input = view.provider_api_key.clone();
     let models_input = view.provider_models.clone();
+    let context_input = view.provider_context_window.clone();
+    let max_input = view.provider_max_tokens.clone();
+    let headers_input = view.provider_headers.clone();
+    let endpoints_input = view.provider_endpoints.clone();
     let open = view.provider_form_open;
     let busy = view.provider_busy.clone();
     let notice_now = view.provider_notice.clone();
     let api_now = view.provider_api.clone();
+    let icon_now = view.provider_icon.clone();
+    let advanced_now = view.provider_advanced_open;
     let trigger = ActionButton::new("settings-add-provider")
         .primary()
         .small()
@@ -587,7 +886,11 @@ pub(super) fn providers_section(
             let url_input = url_input.clone();
             let key_input = key_input.clone();
             let models_input = models_input.clone();
-            let (api, notice, busy) = weak
+            let context_input = context_input.clone();
+            let max_input = max_input.clone();
+            let headers_input = headers_input.clone();
+            let endpoints_input = endpoints_input.clone();
+            let (api, notice, busy, icon, advanced) = weak
                 .upgrade()
                 .map(|entity| {
                     entity.read_with(cx, |view, _| {
@@ -595,10 +898,18 @@ pub(super) fn providers_section(
                             view.provider_api.clone(),
                             view.provider_notice.clone(),
                             view.provider_busy.clone(),
+                            view.provider_icon.clone(),
+                            view.provider_advanced_open,
                         )
                     })
                 })
-                .unwrap_or_else(|| (api_now.clone(), notice_now.clone(), busy.clone()));
+                .unwrap_or_else(|| (api_now.clone(), notice_now.clone(), busy.clone(), icon_now.clone(), advanced_now));
+            let icon_file = icon.clone().filter(|path| std::path::Path::new(path).is_file());
+            let icon_name = icon
+                .as_ref()
+                .and_then(|path| std::path::Path::new(path).file_name())
+                .and_then(|name| name.to_str())
+                .map(str::to_string);
 
             let presets = h_flex().gap_2().flex_wrap().children(
                 PRESETS.iter().enumerate().map(|(i, (name, url, api, models))| {
@@ -688,6 +999,103 @@ pub(super) fn providers_section(
             });
 
             let busy_flag = busy.is_some();
+            let icon_choose = ActionButton::new("provider-icon-choose")
+                .secondary()
+                .small()
+                .icon(Icon::new(IconName::Image))
+                .label(language::text(cx, "providers.icon.choose"))
+                .on_click({
+                    let weak_click = weak.clone();
+                    move |_, window, cx| {
+                        let _ = weak_click.update(cx, |this, cx| {
+                            this.provider_pick_icon(window, cx);
+                        });
+                    }
+                });
+            let icon_clear = ActionButton::new("provider-icon-clear")
+                .ghost()
+                .small()
+                .label(language::text(cx, "providers.icon.clear"))
+                .on_click({
+                    let weak_click = weak.clone();
+                    move |_, _, cx| {
+                        let _ = weak_click.update(cx, |this, cx| {
+                            this.provider_icon = None;
+                            cx.notify();
+                        });
+                    }
+                });
+            let advanced_toggle = ActionButton::new("provider-advanced-toggle")
+                .ghost()
+                .small()
+                .label(language::text(
+                    cx,
+                    if advanced {
+                        "providers.advanced.hide"
+                    } else {
+                        "providers.advanced.show"
+                    },
+                ))
+                .on_click({
+                    let weak_click = weak.clone();
+                    move |_, _, cx| {
+                        let _ = weak_click.update(cx, |this, cx| {
+                            this.provider_advanced_open = !this.provider_advanced_open;
+                            cx.notify();
+                        });
+                    }
+                });
+            let advanced_fields = if advanced {
+                Some(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .gap_1()
+                                        .child(label(language::text(cx, "providers.advanced.context_window")))
+                                        .child(field_input(&context_input)),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .gap_1()
+                                        .child(label(language::text(cx, "providers.advanced.max_tokens")))
+                                        .child(field_input(&max_input)),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(label(language::text(cx, "providers.advanced.headers")))
+                                .child(field_input(&headers_input))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(ui::faint())
+                                        .child(language::text(cx, "providers.advanced.headers_hint")),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(label(language::text(cx, "providers.advanced.endpoints")))
+                                .child(field_input(&endpoints_input))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(ui::faint())
+                                        .child(language::text(cx, "providers.advanced.endpoints_hint")),
+                                ),
+                        ),
+                )
+            } else {
+                None
+            };
             let body = v_flex()
                 .w_full()
                 .font_family(cx.theme().font_family.clone())
@@ -706,6 +1114,29 @@ pub(super) fn providers_section(
                         .child(label(language::text(cx, "settings.models.providers.add_custom_hint"))),
                 )
                 .child(presets)
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(label(language::text(cx, "providers.icon.label")))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .when_some(icon_file.clone(), |d, path| {
+                                    d.child(
+                                        img(std::path::PathBuf::from(path))
+                                            .size(px(26.))
+                                            .rounded(rems(4. / 16.))
+                                            .object_fit(ObjectFit::Cover),
+                                    )
+                                })
+                                .child(icon_choose)
+                                .when(icon.is_some(), |d| d.child(icon_clear))
+                                .when_some(icon_name, |d, name| {
+                                    d.child(div().text_xs().text_color(ui::muted()).child(name))
+                                }),
+                        ),
+                )
                 .child(
                     v_flex()
                         .gap_1()
@@ -835,9 +1266,26 @@ pub(super) fn providers_section(
                                                 });
                                             }
                                         }),
+                                )
+                                .child(
+                                    ActionButton::new("provider-test-all-models")
+                                        .secondary()
+                                        .small()
+                                        .label(language::text(cx, "providers.check.test_all"))
+                                        .disabled(busy_flag)
+                                        .on_click({
+                                            let weak_click = weak.clone();
+                                            move |_, window, cx| {
+                                                let _ = weak_click.update(cx, |this, cx| {
+                                                    this.provider_test_all(window, cx);
+                                                });
+                                            }
+                                        }),
                                 ),
                         ),
                 )
+                .child(advanced_toggle)
+                .children(advanced_fields)
                 .children(notice_view)
                 .child(
                     h_flex().justify_end().gap_2().child(
@@ -861,7 +1309,7 @@ pub(super) fn providers_section(
     let list = v_flex()
         .w_full()
         .gap_0()
-        .children(rows.iter().map(|(name, base_url, api, models)| {
+        .children(rows.iter().map(|(name, base_url, api, models, icon)| {
             let is_custom = !matches!(name.as_str(), "magpie");
             h_flex()
                 .w_full()
@@ -876,6 +1324,14 @@ pub(super) fn providers_section(
                         .flex_1()
                         .min_w_0()
                         .gap_2()
+                        .when_some(icon.clone().filter(|p| std::path::Path::new(p).is_file()), |d, icon| {
+                            d.child(
+                                img(std::path::PathBuf::from(icon))
+                                    .size(px(20.))
+                                    .rounded(rems(4. / 16.))
+                                    .object_fit(ObjectFit::Cover),
+                            )
+                        })
                         .child(div().text_sm().text_color(ui::fg()).child(name.clone()))
                         .when(is_custom, |d| {
                             d.child(ui::chip(

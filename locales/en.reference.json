@@ -4628,5 +4628,20 @@
   "providers.check.fetched": "Fetched {} models",
   "providers.check.detected": "Detected {} ({} models)",
   "providers.check.ok": "Connection works: {}",
-  "providers.check.failed": "Failed: {}"
+  "providers.check.failed": "Failed: {}",
+  "providers.icon.label": "Icon",
+  "providers.icon.choose": "Choose image…",
+  "providers.icon.clear": "Clear",
+  "providers.advanced.show": "Advanced",
+  "providers.advanced.hide": "Hide advanced",
+  "providers.advanced.context_window": "Context window (tokens)",
+  "providers.advanced.max_tokens": "Max output (tokens)",
+  "providers.advanced.headers": "Custom headers",
+  "providers.advanced.headers_hint": "Format: Key: Value; separate several with semicolons",
+  "providers.advanced.endpoints": "More endpoints",
+  "providers.advanced.endpoints_hint": "Extra Base URLs tried in order by Detect/Fetch/Test; separated by commas",
+  "providers.check.test_all": "Test all selected models",
+  "providers.check.busy.test_all": "Testing all selected models…",
+  "providers.check.need_models": "Add at least one model ID first",
+  "providers.check.test_all_result": "Tested all: {} passed, {} failed"
 }

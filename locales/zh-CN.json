@@ -4628,5 +4628,20 @@
   "providers.check.fetched": "已获取 {} 个模型",
   "providers.check.detected": "检测到 {}（{} 个模型）",
   "providers.check.ok": "连接成功：{}",
-  "providers.check.failed": "失败：{}"
+  "providers.check.failed": "失败：{}",
+  "providers.icon.label": "图标",
+  "providers.icon.choose": "选择图片…",
+  "providers.icon.clear": "清除",
+  "providers.advanced.show": "高级",
+  "providers.advanced.hide": "收起高级",
+  "providers.advanced.context_window": "上下文窗口（token）",
+  "providers.advanced.max_tokens": "最大输出（token）",
+  "providers.advanced.headers": "自定义请求头",
+  "providers.advanced.headers_hint": "格式：Key: Value；多个用分号分隔",
+  "providers.advanced.endpoints": "更多端点",
+  "providers.advanced.endpoints_hint": "备用 Base URL；检测协议/获取模型/测试时依次尝试，逗号分隔",
+  "providers.check.test_all": "逐个检测已选模型",
+  "providers.check.busy.test_all": "正在逐个检测模型…",
+  "providers.check.need_models": "请先填写至少一个模型 ID",
+  "providers.check.test_all_result": "逐个检测：{} 通过，{} 失败"
 }
