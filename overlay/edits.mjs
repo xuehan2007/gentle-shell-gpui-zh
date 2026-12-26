@@ -20,6 +20,7 @@ import { R22_EDITS } from "./r22-cloudflare.mjs";
 import { R23_EDITS } from "./r23-setup.mjs";
 import { R24_EDITS } from "./r24-lan.mjs";
 import { R25_EDITS } from "./r25-persona-box.mjs";
+import { R26_EDITS } from "./r26-pickers.mjs";
 
 export const EDITS = [
   {
@@ -3058,6 +3059,15 @@ pub struct AnswerStats {
   ...R23_EDITS,
   ...R24_EDITS,
   ...R25_EDITS,
+  ...R26_EDITS,
+  {
+    file: "crates/app/src/main.rs",
+    what: "A gentle-shell.json beside the exe supplies unset env vars (data dir, backend, PIG_HOME, GOGC)",
+    edits: [
+      { find: "fn main() {\n    // First, while this is the only thread: it may set `XAUTHORITY`.", replace: "/// Reads `gentle-shell.json` beside the exe: keys not already set in the\n/// environment (GENTLE_SHELL_GPUI_DATA_DIR, GENTLE_SHELL_BIN, PIG_HOME,\n/// PIG_CODING_AGENT_DIR, GOGC, GOMEMLIMIT) become environment variables, so\n/// double-clicking the exe runs the setup a .cmd launcher would.\nfn apply_beside_config() {\n    let Some(exe) = std::env::current_exe().ok() else { return };\n    let Some(dir) = exe.parent() else { return };\n    let path = dir.join(\"gentle-shell.json\");\n    let Ok(text) = std::fs::read_to_string(&path) else { return };\n    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return };\n    let Some(map) = value.as_object() else { return };\n    for (key, value) in map {\n        let Some(text) = value.as_str() else { continue };\n        if std::env::var_os(key).is_some_and(|v| !v.is_empty()) {\n            continue;\n        }\n        // SAFETY: called first in main, before any other thread starts.\n        unsafe { std::env::set_var(key, text) };\n    }\n}\n\nfn main() {\n    // A `gentle-shell.json` beside the exe (data dir, backend, PIG_HOME, …)\n    // sets what the environment does not: double-clicking the exe works.\n    apply_beside_config();\n    // First, while this is the only thread: it may set `XAUTHORITY`." },
+    ],
+  },
+
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.
