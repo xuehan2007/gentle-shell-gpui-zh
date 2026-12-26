@@ -17,6 +17,7 @@ import { R19_UI_EDITS } from "./r19-ui-edits.mjs";
 import { R20_EDITS } from "./r20-providers.mjs";
 import { R21_EDITS } from "./r21-cloudflare-test.mjs";
 import { R22_EDITS } from "./r22-cloudflare.mjs";
+import { R23_EDITS } from "./r23-setup.mjs";
 
 export const EDITS = [
   {
@@ -3052,6 +3053,7 @@ pub struct AnswerStats {
   ...R20_EDITS,
   ...R21_EDITS,
   ...R22_EDITS,
+  ...R23_EDITS,
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.
