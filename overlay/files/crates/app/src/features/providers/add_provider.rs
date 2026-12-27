@@ -404,7 +404,7 @@ impl ProvidersView {
         let models = self.add_models.read(cx).value().trim().to_string();
         let api = self.add_protocol.clone();
         let agent = pi_rpc::this_computer_homes().agent;
-        match save_provider_entry(&agent, &name, &api, &url, &key, &models, None, "", "", "", "") {
+        match save_provider_entry(&agent, &name, &api, &url, &key, &models, None, "", "", "", "", "") {
             Ok(()) => {
                 self.add_open = false;
                 self.add_error = None;

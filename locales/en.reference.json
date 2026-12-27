@@ -4643,5 +4643,17 @@
   "providers.check.test_all": "Test all selected models",
   "providers.check.busy.test_all": "Testing all selected models…",
   "providers.check.need_models": "Add at least one model ID first",
-  "providers.check.test_all_result": "Tested all: {} passed, {} failed"
+  "providers.check.test_all_result": "Tested all: {} passed, {} failed",
+  "providers.advanced.model_overrides": "Per-model overrides",
+  "providers.advanced.model_overrides_hint": "One model per line: id, ctx=128000, max=16384, reasoning=y, image=n; empty keeps the provider defaults",
+  "providers.list.edit": "Edit",
+  "providers.list.delete": "Delete",
+  "providers.list.confirm_delete": "Confirm delete",
+  "providers.add.editing": "Editing {}",
+  "providers.error.name_required": "Provider name is required",
+  "providers.error.base_url_required": "Base URL is required",
+  "providers.error.models_required": "Add at least one model ID",
+  "providers.error.icon_missing": "Icon file not found",
+  "providers.error.icon_type": "Icon must be PNG, JPG, WebP or SVG",
+  "providers.error.not_found": "Provider not found"
 }

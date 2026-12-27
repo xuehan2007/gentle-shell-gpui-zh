@@ -82,6 +82,23 @@ fn brief(text: &str) -> String {
     }
 }
 
+/// Save errors from provider validation, shown in the interface language.
+pub(crate) fn provider_error_text(cx: &App, err: &str) -> String {
+    let key = match err {
+        "provider name is required" => Some("providers.error.name_required"),
+        "base URL is required" => Some("providers.error.base_url_required"),
+        "at least one model id is required" => Some("providers.error.models_required"),
+        "icon file not found" => Some("providers.error.icon_missing"),
+        "icon must be png, jpg, webp or svg" => Some("providers.error.icon_type"),
+        "provider not found" => Some("providers.error.not_found"),
+        _ => None,
+    };
+    match key {
+        Some(key) => language::text(cx, key),
+        None => err.to_string(),
+    }
+}
+
 fn http_agent() -> ureq::Agent {
     crate::shared::http::config()
         .http_status_as_error(false)
@@ -416,6 +433,195 @@ fn provider_rows_ext(agent: &std::path::Path) -> Vec<(String, String, String, us
     rows
 }
 
+/// One model's manual parameters from the overrides text.
+#[derive(Default, Clone)]
+struct ModelOverride {
+    context_window: Option<u64>,
+    max_tokens: Option<u64>,
+    reasoning: Option<bool>,
+    image: Option<bool>,
+}
+
+fn parse_bool(text: &str) -> Option<bool> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "y" | "on" | "是" => Some(true),
+        "0" | "false" | "no" | "n" | "off" | "否" => Some(false),
+        _ => None,
+    }
+}
+
+/// Per-model overrides, one model per line:
+/// `modelId, ctx=128000, max=16384, reasoning=y, image=n` (keys are
+/// case-insensitive; commas or a pipe separate; unknown parts are ignored).
+fn parse_model_overrides(text: &str) -> std::collections::HashMap<String, ModelOverride> {
+    let mut out: std::collections::HashMap<String, ModelOverride> = std::collections::HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line
+            .split([',', '|'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect();
+        let Some((id, rest)) = parts.split_first() else { continue };
+        let item = out.entry(id.to_string()).or_default();
+        for part in rest {
+            let Some((key, value)) = part.split_once(['=', ':']) else { continue };
+            let key = key.trim().to_ascii_lowercase();
+            let value = value.trim();
+            match key.as_str() {
+                "ctx" | "context" | "contextwindow" | "context_window" => {
+                    item.context_window = value.parse().ok().filter(|n| *n > 0);
+                }
+                "max" | "maxtokens" | "max_tokens" | "maxoutput" => {
+                    item.max_tokens = value.parse().ok().filter(|n| *n > 0);
+                }
+                "reasoning" | "reason" | "thinking" => item.reasoning = parse_bool(value),
+                "image" | "images" | "vision" | "input" => {
+                    item.image = match value.to_ascii_lowercase().as_str() {
+                        "text" => Some(false),
+                        _ => parse_bool(value),
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// A conservative guess whether a model reasons: only when neither the saved
+/// entry nor an override says so. Plain chat models stay non-reasoning.
+fn reasoning_by_name(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    let tail = id.rsplit('/').next().unwrap_or(&id);
+    tail.contains("reason")
+        || tail.contains("thinking")
+        || tail.starts_with("o1")
+        || tail.starts_with("o3")
+        || tail.starts_with("o4")
+}
+
+/// The saved provider, read back into the form to edit it in place.
+pub(crate) struct ProviderDraft {
+    pub api: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub models: String,
+    pub icon: Option<String>,
+    pub context_window: String,
+    pub max_tokens: String,
+    pub headers: String,
+    pub endpoints: String,
+    pub overrides: String,
+}
+
+fn read_json_object(path: &std::path::Path) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn model_overrides_text(entry: &serde_json::Value, ids: &[String]) -> String {
+    let mut out = Vec::new();
+    for id in ids {
+        let Some(model) = entry["models"]
+            .as_array()
+            .and_then(|items| items.iter().find(|m| m["id"].as_str() == Some(id.as_str())))
+        else {
+            continue;
+        };
+        let ctx = model["contextWindow"].as_u64().unwrap_or(0);
+        let max = model["maxTokens"].as_u64().unwrap_or(0);
+        let reasoning = model["reasoning"].as_bool();
+        let image = model["input"]
+            .as_array()
+            .map_or(true, |parts| parts.iter().any(|p| p.as_str() == Some("image")));
+        let mut line = format!("{id}, ctx={ctx}, max={max}");
+        if let Some(reasoning) = reasoning {
+            line.push_str(if reasoning { ", reasoning=y" } else { ", reasoning=n" });
+        }
+        line.push_str(if image { ", image=y" } else { ", image=n" });
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+pub(crate) fn load_provider_entry(agent: &std::path::Path, name: &str) -> Option<ProviderDraft> {
+    let models_json = read_json_object(&agent.join("models.json"));
+    let entry = models_json.get("providers")?.get(name)?;
+    let ids: Vec<String> = entry["models"]
+        .as_array()
+        .map(|items| items.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let api_key = read_json_object(&agent.join("auth.json"))
+        .get(name)
+        .and_then(|v| v["key"].as_str().map(str::to_string))
+        .or_else(|| entry["apiKey"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    let headers = entry["headers"]
+        .as_object()
+        .map(|map| {
+            map.iter()
+                .map(|(key, value)| format!("{key}: {}", value.as_str().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .unwrap_or_default();
+    let endpoints = entry["endpoints"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    let first = entry["models"].as_array().and_then(|items| items.first());
+    let ctx = first.and_then(|m| m["contextWindow"].as_u64()).unwrap_or(0);
+    let max = first.and_then(|m| m["maxTokens"].as_u64()).unwrap_or(0);
+    Some(ProviderDraft {
+        api: entry["api"].as_str().unwrap_or("openai-completions").to_string(),
+        base_url: entry["baseUrl"].as_str().unwrap_or_default().to_string(),
+        api_key,
+        models: ids.join(", "),
+        icon: entry["icon"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+        context_window: if ctx > 0 { ctx.to_string() } else { String::new() },
+        max_tokens: if max > 0 { max.to_string() } else { String::new() },
+        headers,
+        endpoints,
+        overrides: model_overrides_text(entry, &ids),
+    })
+}
+
+/// Removes a custom provider from models.json (and its key from auth.json).
+pub(crate) fn delete_provider_entry(agent: &std::path::Path, name: &str) -> Result<(), String> {
+    let write_object = |path: &std::path::Path,
+                        object: serde_json::Map<String, serde_json::Value>|
+     -> Result<(), String> {
+        let text = serde_json::to_string_pretty(&serde_json::Value::Object(object))
+            .map_err(|e| e.to_string())?;
+        std::fs::write(path, text + "\n").map_err(|e| e.to_string())
+    };
+    let mut models_json = read_json_object(&agent.join("models.json"));
+    if let Some(providers) = models_json.get_mut("providers").and_then(|p| p.as_object_mut()) {
+        if providers.remove(name).is_none() {
+            return Err("provider not found".to_string());
+        }
+    }
+    write_object(&agent.join("models.json"), models_json)?;
+    let mut auth_json = read_json_object(&agent.join("auth.json"));
+    if auth_json.remove(name).is_some() {
+        write_object(&agent.join("auth.json"), auth_json)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn save_provider_entry(
     agent: &std::path::Path,
     name: &str,
@@ -428,6 +634,7 @@ pub(crate) fn save_provider_entry(
     max_tokens: &str,
     headers: &str,
     endpoints: &str,
+    overrides: &str,
 ) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() {
@@ -505,6 +712,7 @@ pub(crate) fn save_provider_entry(
             icon_value = previous["icon"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
         }
         let existing: Vec<serde_json::Value> = previous["models"].as_array().cloned().unwrap_or_default();
+        let overrides = parse_model_overrides(overrides);
         let models: Vec<serde_json::Value> = model_ids
             .iter()
             .map(|id| {
@@ -516,12 +724,37 @@ pub(crate) fn save_provider_entry(
                         serde_json::json!({
                             "id": id,
                             "name": id,
-                            "input": ["text", "image"]
                         })
                     });
+                let over = overrides.get(id);
                 if let Some(object) = model.as_object_mut() {
-                    object.insert("contextWindow".into(), serde_json::json!(context_window));
-                    object.insert("maxTokens".into(), serde_json::json!(max_tokens));
+                    let ctx = over.and_then(|o| o.context_window).unwrap_or(context_window);
+                    let max = over.and_then(|o| o.max_tokens).unwrap_or(max_tokens);
+                    object.insert("contextWindow".into(), serde_json::json!(ctx));
+                    object.insert("maxTokens".into(), serde_json::json!(max));
+                    match over.and_then(|o| o.image) {
+                        Some(true) => {
+                            object.insert("input".into(), serde_json::json!(["text", "image"]));
+                        }
+                        Some(false) => {
+                            object.insert("input".into(), serde_json::json!(["text"]));
+                        }
+                        None => {
+                            if !object.contains_key("input") {
+                                object.insert("input".into(), serde_json::json!(["text", "image"]));
+                            }
+                        }
+                    }
+                    match over.and_then(|o| o.reasoning) {
+                        Some(reasoning) => {
+                            object.insert("reasoning".into(), serde_json::json!(reasoning));
+                        }
+                        None => {
+                            if !object.contains_key("reasoning") {
+                                object.insert("reasoning".into(), serde_json::json!(reasoning_by_name(id)));
+                            }
+                        }
+                    }
                 }
                 model
             })
@@ -563,10 +796,67 @@ pub(crate) fn save_provider_entry(
 
 impl SettingsView {
     fn provider_fail(&mut self, cx: &mut Context<Self>, err: String) {
+        let err = provider_error_text(cx, &err);
         self.provider_notice = Some((
             false,
             language::text(cx, "providers.check.failed").replace("{}", &err),
         ));
+        cx.notify();
+    }
+
+    /// Empty the add/edit form and leave edit mode.
+    fn clear_provider_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.provider_name.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_base_url.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_api_key.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_models.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_context_window.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_max_tokens.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_headers.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_endpoints.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_model_overrides.update(cx, |state, cx| state.set_value("", window, cx));
+        self.provider_api = "openai-completions".into();
+        self.provider_icon = None;
+        self.provider_editing = None;
+        self.provider_choices.clear();
+        self.provider_notice = None;
+        self.provider_busy = None;
+        self.provider_advanced_open = false;
+    }
+
+    /// Fill the form from a saved custom provider and open it for editing.
+    fn edit_provider(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let agent = pi_rpc::this_computer_homes().agent;
+        let Some(draft) = load_provider_entry(&agent, name) else {
+            self.provider_fail(cx, "provider not found".into());
+            return;
+        };
+        self.provider_editing = Some(name.to_string());
+        let name_value = name.to_string();
+        self.provider_name.update(cx, |state, cx| state.set_value(name_value, window, cx));
+        self.provider_api = draft.api.clone();
+        let base = draft.base_url.clone();
+        self.provider_base_url.update(cx, |state, cx| state.set_value(base, window, cx));
+        let key = draft.api_key.clone();
+        self.provider_api_key.update(cx, |state, cx| state.set_value(key, window, cx));
+        let models = draft.models.clone();
+        self.provider_models.update(cx, |state, cx| state.set_value(models, window, cx));
+        let ctx = draft.context_window.clone();
+        self.provider_context_window.update(cx, |state, cx| state.set_value(ctx, window, cx));
+        let max = draft.max_tokens.clone();
+        self.provider_max_tokens.update(cx, |state, cx| state.set_value(max, window, cx));
+        let headers = draft.headers.clone();
+        self.provider_headers.update(cx, |state, cx| state.set_value(headers, window, cx));
+        let endpoints = draft.endpoints.clone();
+        self.provider_endpoints.update(cx, |state, cx| state.set_value(endpoints, window, cx));
+        let overrides = draft.overrides.clone();
+        self.provider_model_overrides
+            .update(cx, |state, cx| state.set_value(overrides, window, cx));
+        self.provider_icon = draft.icon.clone();
+        self.provider_choices.clear();
+        self.provider_notice = None;
+        self.provider_busy = None;
+        self.provider_form_open = true;
         cx.notify();
     }
 
@@ -591,16 +881,17 @@ impl SettingsView {
         }
         self.provider_busy = Some(language::text(cx, "providers.check.busy.detect"));
         self.provider_notice = None;
+        self.provider_choices.clear();
         cx.notify();
         let work = cx.background_executor().spawn(async move {
-            detect_protocol(&base, &key, &headers, &endpoints)
+            detect_protocol_all(&base, &key, &headers, &endpoints)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let result = work.await;
+            let found = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.provider_busy = None;
-                match result {
-                    Ok((api, working_base, ids)) => {
+                match found.first().cloned() {
+                    Some((api, working_base, ids)) => {
                         this.provider_api = api.clone();
                         this.provider_models.update(cx, |state, cx| {
                             state.set_value(ids.join(", "), window, cx);
@@ -615,11 +906,13 @@ impl SettingsView {
                             .replacen("{}", &label, 1)
                             .replacen("{}", &ids.len().to_string(), 1);
                         this.provider_notice = Some((true, text));
+                        this.provider_choices = found;
                     }
-                    Err(err) => {
+                    None => {
                         this.provider_notice = Some((
                             false,
-                            language::text(cx, "providers.check.failed").replace("{}", &err),
+                            language::text(cx, "providers.check.failed")
+                                .replace("{}", "no protocol answered"),
                         ));
                     }
                 }
@@ -814,7 +1107,7 @@ impl SettingsView {
         .detach();
     }
 
-    fn provider_save(&mut self, cx: &mut Context<Self>) {
+    fn provider_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.provider_name.read(cx).value().trim().to_string();
         let url = self.provider_base_url.read(cx).value().trim().to_string();
         let key = self.provider_api_key.read(cx).value().trim().to_string();
@@ -825,6 +1118,7 @@ impl SettingsView {
         let max_tokens = self.provider_max_tokens.read(cx).value().to_string();
         let headers = self.provider_headers.read(cx).value().to_string();
         let endpoints = self.provider_endpoints.read(cx).value().to_string();
+        let overrides = self.provider_model_overrides.read(cx).value().to_string();
         let agent = pi_rpc::this_computer_homes().agent;
         match save_provider_entry(
             &agent,
@@ -838,17 +1132,23 @@ impl SettingsView {
             &max_tokens,
             &headers,
             &endpoints,
+            &overrides,
         ) {
             Ok(()) => {
                 self.provider_form_open = false;
-                self.provider_notice = None;
-                self.provider_busy = None;
-                self.provider_icon = None;
-                self.provider_advanced_open = false;
+                self.provider_confirm_delete = None;
+                self.clear_provider_form(window, cx);
                 self.reload(cx);
                 cx.notify();
             }
-            Err(err) => self.provider_fail(cx, err),
+            Err(err) => {
+                let err = provider_error_text(cx, &err);
+                self.provider_notice = Some((
+                    false,
+                    language::text(cx, "providers.check.failed").replace("{}", &err),
+                ));
+                cx.notify();
+            }
         }
     }
 }
@@ -866,6 +1166,7 @@ pub(super) fn providers_section(
     };
     let label = |text: String| div().text_xs().text_color(ui::muted()).child(text);
     let weak = cx.entity().downgrade();
+    let weak_list = weak.clone();
     let toggle = weak.clone();
     let name_input = view.provider_name.clone();
     let url_input = view.provider_base_url.clone();
@@ -875,6 +1176,10 @@ pub(super) fn providers_section(
     let max_input = view.provider_max_tokens.clone();
     let headers_input = view.provider_headers.clone();
     let endpoints_input = view.provider_endpoints.clone();
+    let overrides_input = view.provider_model_overrides.clone();
+    let choices_now = view.provider_choices.clone();
+    let confirm_delete_now = view.provider_confirm_delete.clone();
+    let editing_now = view.provider_editing.clone();
     let open = view.provider_form_open;
     let busy = view.provider_busy.clone();
     let notice_now = view.provider_notice.clone();
@@ -890,12 +1195,17 @@ pub(super) fn providers_section(
         .anchor(Anchor::TopLeft)
         .trigger(trigger)
         .open(open)
-        .on_open_change(move |open, _, cx| {
+        .on_open_change(move |open, window, cx| {
             let _ = toggle.update(cx, |this, cx| {
                 this.provider_form_open = *open;
+                if *open && this.provider_editing.is_none() {
+                    this.clear_provider_form(window, cx);
+                }
                 if !*open {
                     this.provider_notice = None;
                     this.provider_busy = None;
+                    this.provider_editing = None;
+                    this.provider_choices.clear();
                 }
                 cx.notify();
             });
@@ -913,7 +1223,8 @@ pub(super) fn providers_section(
             let max_input = max_input.clone();
             let headers_input = headers_input.clone();
             let endpoints_input = endpoints_input.clone();
-            let (api, notice, busy, icon, advanced) = weak
+            let overrides_input = overrides_input.clone();
+            let (api, notice, busy, icon, advanced, choices, editing) = weak
                 .upgrade()
                 .map(|entity| {
                     entity.read_with(cx, |view, _| {
@@ -923,10 +1234,22 @@ pub(super) fn providers_section(
                             view.provider_busy.clone(),
                             view.provider_icon.clone(),
                             view.provider_advanced_open,
+                            view.provider_choices.clone(),
+                            view.provider_editing.clone(),
                         )
                     })
                 })
-                .unwrap_or_else(|| (api_now.clone(), notice_now.clone(), busy.clone(), icon_now.clone(), advanced_now));
+                .unwrap_or_else(|| {
+                    (
+                        api_now.clone(),
+                        notice_now.clone(),
+                        busy.clone(),
+                        icon_now.clone(),
+                        advanced_now,
+                        choices_now.clone(),
+                        editing_now.clone(),
+                    )
+                });
             let icon_file = icon.clone().filter(|path| std::path::Path::new(path).is_file());
             let icon_name = icon
                 .as_ref()
@@ -1019,6 +1342,38 @@ pub(super) fn providers_section(
                             .text_color(color)
                             .child(text),
                     )
+            });
+
+            let choices_view: Option<Div> = (choices.len() > 1).then(|| {
+                h_flex().gap_2().flex_wrap().children(
+                    choices.iter().enumerate().map(|(i, (api_id, base, ids))| {
+                        let api_id = api_id.clone();
+                        let base = base.clone();
+                        let ids = ids.clone();
+                        let selected = api == api_id;
+                        let weak_choice = weak.clone();
+                        let base_input = url_input.clone();
+                        let models_choice = models_input.clone();
+                        ActionButton::new(("provider-detected", i))
+                            .when(selected, |button| button.primary())
+                            .when(!selected, |button| button.secondary())
+                            .small()
+                            .label(format!("{} ({})", protocol_label(cx, &api_id), ids.len()))
+                            .on_click(move |_, window, cx| {
+                                let _ = weak_choice.update(cx, |this, cx| {
+                                    this.provider_api = api_id.clone();
+                                    base_input.update(cx, |state, cx| {
+                                        state.set_value(base.clone(), window, cx);
+                                    });
+                                    models_choice.update(cx, |state, cx| {
+                                        state.set_value(ids.join(", "), window, cx);
+                                    });
+                                    this.provider_notice = None;
+                                    cx.notify();
+                                });
+                            })
+                    }),
+                )
             });
 
             let busy_flag = busy.is_some();
@@ -1114,6 +1469,18 @@ pub(super) fn providers_section(
                                         .text_color(ui::faint())
                                         .child(language::text(cx, "providers.advanced.endpoints_hint")),
                                 ),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(label(language::text(cx, "providers.advanced.model_overrides")))
+                                .child(field_input(&overrides_input))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(ui::faint())
+                                        .child(language::text(cx, "providers.advanced.model_overrides_hint")),
+                                ),
                         ),
                 )
             } else {
@@ -1132,7 +1499,14 @@ pub(super) fn providers_section(
                             div()
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(language::text(cx, "settings.models.providers.add_custom")),
+                                .child(match editing.clone() {
+                                    Some(name) => language::text(cx, "providers.add.editing")
+                                        .replace("{}", &name),
+                                    None => language::text(
+                                        cx,
+                                        "settings.models.providers.add_custom",
+                                    ),
+                                }),
                         )
                         .child(label(language::text(cx, "settings.models.providers.add_custom_hint"))),
                 )
@@ -1170,7 +1544,8 @@ pub(super) fn providers_section(
                     v_flex()
                         .gap_1()
                         .child(label(language::text(cx, "providers.protocol.label")))
-                        .child(protocols),
+                        .child(protocols)
+                        .children(choices_view),
                 )
                 .child(
                     v_flex()
@@ -1316,9 +1691,9 @@ pub(super) fn providers_section(
                             .primary()
                             .small()
                             .label(language::text(cx, "settings.models.providers.save"))
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 let _ = weak_form.update(cx, |this, cx| {
-                                    this.provider_save(cx);
+                                    this.provider_save(window, cx);
                                 });
                             }),
                     ),
@@ -1332,8 +1707,12 @@ pub(super) fn providers_section(
     let list = v_flex()
         .w_full()
         .gap_0()
-        .children(rows.iter().map(|(name, base_url, api, models, icon)| {
+        .children(rows.iter().enumerate().map(|(row_index, (name, base_url, api, models, icon))| {
             let is_custom = !matches!(name.as_str(), "magpie");
+            let confirm_delete = weak_list
+                .upgrade()
+                .map(|entity| entity.read_with(cx, |view, _| view.provider_confirm_delete.clone()))
+                .unwrap_or_else(|| confirm_delete_now.clone());
             h_flex()
                 .w_full()
                 .gap_3()
@@ -1382,6 +1761,66 @@ pub(super) fn providers_section(
                         .text_color(ui::faint())
                         .child(format!("{} models", models)),
                 )
+                .when(is_custom, |d| {
+                    let weak_edit = weak_list.clone();
+                    let weak_delete = weak_list.clone();
+                    let edit_name = name.clone();
+                    let delete_name = name.clone();
+                    let confirm = confirm_delete.as_deref() == Some(name.as_str());
+                    d.child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                ActionButton::new(("provider-edit", row_index))
+                                    .ghost()
+                                    .small()
+                                    .label(language::text(cx, "providers.list.edit"))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = weak_edit.update(cx, |this, cx| {
+                                            this.edit_provider(&edit_name, window, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                ActionButton::new(("provider-delete", row_index))
+                                    .when(confirm, |button| button.primary())
+                                    .when(!confirm, |button| button.ghost())
+                                    .small()
+                                    .label(language::text(
+                                        cx,
+                                        if confirm {
+                                            "providers.list.confirm_delete"
+                                        } else {
+                                            "providers.list.delete"
+                                        },
+                                    ))
+                                    .on_click(move |_, _, cx| {
+                                        let _ = weak_delete.update(cx, |this, cx| {
+                                            if this.provider_confirm_delete.as_deref()
+                                                == Some(delete_name.as_str())
+                                            {
+                                                let agent = pi_rpc::this_computer_homes().agent;
+                                                match delete_provider_entry(&agent, &delete_name) {
+                                                    Ok(()) => {
+                                                        this.provider_confirm_delete = None;
+                                                        this.reload(cx);
+                                                    }
+                                                    Err(err) => {
+                                                        let err = provider_error_text(cx, &err);
+                                                        this.provider_fail(cx, err);
+                                                    }
+                                                }
+                                            } else {
+                                                this.provider_confirm_delete =
+                                                    Some(delete_name.clone());
+                                                cx.notify();
+                                            }
+                                        });
+                                    }),
+                            ),
+                    )
+                })
         }));
 
     section(

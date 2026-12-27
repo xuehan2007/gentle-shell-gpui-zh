@@ -4643,5 +4643,17 @@
   "providers.check.test_all": "逐个检测已选模型",
   "providers.check.busy.test_all": "正在逐个检测模型…",
   "providers.check.need_models": "请先填写至少一个模型 ID",
-  "providers.check.test_all_result": "逐个检测：{} 通过，{} 失败"
+  "providers.check.test_all_result": "逐个检测：{} 通过，{} 失败",
+  "providers.advanced.model_overrides": "逐模型参数覆盖",
+  "providers.advanced.model_overrides_hint": "每行一个模型：模型ID, ctx=上下文, max=最大输出, reasoning=是否推理(y/n), image=是否图片(y/n)；留空则用供应商默认",
+  "providers.list.edit": "编辑",
+  "providers.list.delete": "删除",
+  "providers.list.confirm_delete": "确认删除",
+  "providers.add.editing": "编辑 {}",
+  "providers.error.name_required": "请填写供应商名称",
+  "providers.error.base_url_required": "请填写 Base URL",
+  "providers.error.models_required": "请至少填写一个模型 ID",
+  "providers.error.icon_missing": "图标文件不存在",
+  "providers.error.icon_type": "图标只能是 PNG、JPG、WebP 或 SVG",
+  "providers.error.not_found": "未找到该供应商"
 }
