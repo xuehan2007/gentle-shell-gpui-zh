@@ -19,6 +19,7 @@ import { R21_EDITS } from "./r21-cloudflare-test.mjs";
 import { R22_EDITS } from "./r22-cloudflare.mjs";
 import { R23_EDITS } from "./r23-setup.mjs";
 import { R24_EDITS } from "./r24-lan.mjs";
+import { R33_EDITS } from "./r33-lan.mjs";
 import { R25_EDITS } from "./r25-persona-box.mjs";
 import { R26_EDITS } from "./r26-pickers.mjs";
 import { R27_EDITS } from "./r27-provider-ui.mjs";
@@ -3064,6 +3065,7 @@ pub struct AnswerStats {
   ...R22_EDITS,
   ...R23_EDITS,
   ...R24_EDITS,
+    ...R33_EDITS,
   ...R25_EDITS,
   ...R26_EDITS,
   {
