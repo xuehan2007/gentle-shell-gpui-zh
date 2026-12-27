@@ -21,6 +21,7 @@ import { R23_EDITS } from "./r23-setup.mjs";
 import { R24_EDITS } from "./r24-lan.mjs";
 import { R33_EDITS } from "./r33-lan.mjs";
 import { R34_EDITS } from "./r34-cloudflare-backoff.mjs";
+import { R35_EDITS } from "./r35-providers-window.mjs";
 import { R25_EDITS } from "./r25-persona-box.mjs";
 import { R26_EDITS } from "./r26-pickers.mjs";
 import { R27_EDITS } from "./r27-provider-ui.mjs";
@@ -3084,6 +3085,7 @@ pub struct AnswerStats {
   ...R30_EDITS,
   ...R31_EDITS,
   ...R32_EDITS,
+  ...R35_EDITS,
 ];
 
 // Files the overlay adds on top of the upstream tree, relative to the repo root.

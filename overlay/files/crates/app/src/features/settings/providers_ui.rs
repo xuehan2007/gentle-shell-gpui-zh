@@ -20,14 +20,14 @@ use super::{SettingsEvent, SettingsView};
 use crate::shared::button::ActionButton;
 use crate::shared::{language, ui};
 
-const PROTOCOLS: [(&str, &str); 4] = [
+pub(crate) const PROTOCOLS: [(&str, &str); 4] = [
     ("openai-completions", "providers.protocol.openai_completions"),
     ("openai-responses", "providers.protocol.openai_responses"),
     ("anthropic-messages", "providers.protocol.anthropic"),
     ("google-generative-ai", "providers.protocol.gemini"),
 ];
 
-const PRESETS: [(&str, &str, &str, &str); 5] = [
+pub(crate) const PRESETS: [(&str, &str, &str, &str); 5] = [
     (
         "openai",
         "https://api.openai.com/v1",
@@ -60,7 +60,7 @@ const PRESETS: [(&str, &str, &str, &str); 5] = [
     ),
 ];
 
-fn protocol_label(cx: &App, api: &str) -> String {
+pub(crate) fn protocol_label(cx: &App, api: &str) -> String {
     let key = PROTOCOLS
         .iter()
         .find(|(id, _)| *id == api)
@@ -69,7 +69,7 @@ fn protocol_label(cx: &App, api: &str) -> String {
     language::text(cx, key)
 }
 
-fn trim_base(url: &str) -> String {
+pub(crate) fn trim_base(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
@@ -116,7 +116,7 @@ fn parse_model_ids(value: &serde_json::Value) -> Vec<String> {
     ids
 }
 
-fn parse_headers(text: &str) -> Vec<(String, String)> {
+pub(crate) fn parse_headers(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for part in text.split([';', '\n']) {
         let Some((key, value)) = part.split_once(':') else { continue };
@@ -129,7 +129,7 @@ fn parse_headers(text: &str) -> Vec<(String, String)> {
     out
 }
 
-fn parse_endpoints(text: &str) -> Vec<String> {
+pub(crate) fn parse_endpoints(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for part in text.split([',', '\n']) {
         let url = trim_base(part);
@@ -202,7 +202,7 @@ fn fetch_models(api: &str, base: &str, key: &str, headers: &[(String, String)]) 
     Ok(ids)
 }
 
-fn fetch_models_any(
+pub(crate) fn fetch_models_any(
     api: &str,
     base: &str,
     key: &str,
@@ -219,7 +219,7 @@ fn fetch_models_any(
     Err(last)
 }
 
-fn detect_protocol(
+pub(crate) fn detect_protocol(
     base: &str,
     key: &str,
     headers: &[(String, String)],
@@ -235,6 +235,29 @@ fn detect_protocol(
         }
     }
     Err(last)
+}
+
+/// Every protocol that answers on this base URL, one entry per protocol, so a
+/// gateway that speaks several (e.g. OpenAI and Anthropic compatible) can be
+/// picked by hand instead of taking whichever answered first.
+pub(crate) fn detect_protocol_all(
+    base: &str,
+    key: &str,
+    headers: &[(String, String)],
+    endpoints: &[String],
+) -> Vec<(String, String, Vec<String>)> {
+    let mut found: Vec<(String, String, Vec<String>)> = Vec::new();
+    for candidate in candidate_bases(base, endpoints) {
+        for (api, _) in PROTOCOLS {
+            if found.iter().any(|(seen, _, _)| seen == api) {
+                continue;
+            }
+            if let Ok(ids) = fetch_models(api, &candidate, key, headers) {
+                found.push((api.to_string(), candidate.clone(), ids));
+            }
+        }
+    }
+    found
 }
 
 fn test_model(
@@ -321,7 +344,7 @@ fn test_model(
     }
 }
 
-fn test_model_any(
+pub(crate) fn test_model_any(
     api: &str,
     base: &str,
     key: &str,
@@ -393,7 +416,7 @@ fn provider_rows_ext(agent: &std::path::Path) -> Vec<(String, String, String, us
     rows
 }
 
-fn save_provider_entry(
+pub(crate) fn save_provider_entry(
     agent: &std::path::Path,
     name: &str,
     api: &str,
